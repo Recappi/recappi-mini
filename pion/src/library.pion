@@ -13,7 +13,94 @@ fn status_dot_color(status : String) -> Int64 {
   }
 }
 
-fn build_chip_button(
+fn lang_display_label(code : String) -> String {
+  if code == "en" {
+    "English (en)"
+  } else if code == "zh" {
+    "Chinese (zh)"
+  } else if code == "ja" {
+    "Japanese (ja)"
+  } else if code == "auto" {
+    "Auto-detect"
+  } else if code == "" {
+    "Off"
+  } else {
+    code
+  }
+}
+
+fn date_bucket_label(created_label : String) -> String {
+  if created_label.starts_with("Today") || created_label == "Just now" {
+    "TODAY"
+  } else if created_label.starts_with("Yesterday") {
+    "YESTERDAY"
+  } else {
+    "EARLIER"
+  }
+}
+
+fn build_hairline(parent : view::View) -> Unit {
+  let _ = parent.box(fn(line) {
+    let _ = line
+    .height(view::Live::Is(Some(1.0)))
+    .shrink(view::Live::Is(0.0))
+    .ground(view::Live::By(fn() { lg::surface().separator }))
+  })
+}
+
+fn build_ghost_action(
+  parent : view::View,
+  label : () -> String,
+  accent : Bool,
+  danger : Bool,
+  on_press : () -> Unit,
+) -> Unit {
+  let _ = parent.box(fn(btn) {
+    let _ = btn
+    .height(view::Live::Is(Some(26.0)))
+    .padding(view::Live::Is((10.0, 0.0, 10.0, 0.0)))
+    .radius(view::Live::Is(7.0))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .presses(view::Live::Is(true))
+    .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=label())) }))
+    .ground(view::Live::By(fn() {
+      if accent {
+        accent_green()
+      } else if danger && btn.pointed() {
+        destructive_red_soft()
+      } else if btn.pointed() {
+        lg::surface().row_hover
+      } else {
+        0x00000000L
+      }
+    }))
+    .on_press(on_press)
+
+    let _ = btn.box(fn(lbl) {
+      let _ = lbl
+      .words(
+        view::Live::By(label),
+        look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: false },
+      )
+      .ink(view::Live::By(fn() {
+        if accent {
+          0xFFFFFFFFL
+        } else if danger {
+          destructive_red()
+        } else if btn.pointed() {
+          lg::surface().ink
+        } else {
+          lg::surface().ink_secondary
+        }
+      }))
+    })
+  })
+}
+
+fn build_outline_btn(
   parent : view::View,
   label : () -> String,
   accent : Bool,
@@ -23,8 +110,8 @@ fn build_chip_button(
   let _ = parent.box(fn(btn) {
     let _ = btn
     .height(view::Live::Is(Some(28.0)))
-    .padding(view::Live::Is((11.0, 0.0, 11.0, 0.0)))
-    .radius(view::Live::Is(8.0))
+    .padding(view::Live::Is((12.0, 0.0, 12.0, 0.0)))
+    .radius(view::Live::Is(7.0))
     .shrink(view::Live::Is(0.0))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .lies_along(view::Live::Is(view::Lies::Middle))
@@ -43,7 +130,7 @@ fn build_chip_button(
       }
     }))
     .edge(view::Live::By(fn() {
-      if accent { (0.0, 0x00000000L) } else { (lg::hairline_w, lg::surface().separator) }
+      if accent || danger { (0.0, 0x00000000L) } else { (lg::hairline_w, lg::surface().separator) }
     }))
     .on_press(on_press)
 
@@ -51,7 +138,7 @@ fn build_chip_button(
       let _ = lbl
       .words(
         view::Live::By(label),
-        look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 600, line: 16.0, wrap: false },
+        look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: false },
       )
       .ink(view::Live::By(fn() {
         if accent {
@@ -66,65 +153,95 @@ fn build_chip_button(
   })
 }
 
-fn build_sidebar_recording_row(parent : view::View, item : RecordingItem) -> Unit {
-  let rec_id = item.id
-  let _ = parent.box(fn(row) {
-    let _ = row
-    .padding(view::Live::Is((10.0, 8.0, 10.0, 8.0)))
-    .gap(view::Live::Is(3.0))
-    .radius(view::Live::Is(10.0))
-    .presses(view::Live::Is(true))
-    .cursor(view::Live::Is(Some(view::Cursor::Hand)))
-    .says(view::Live::Is(Some(view::said(view::Role::Button, label=item.title))))
+fn build_source_badge(parent : view::View, is_local : Bool, size : Double) -> Unit {
+  let r = if size >= 30.0 { 9.0 } else { 6.0 }
+  let dot_sz = if size >= 30.0 { 10.0 } else { 6.0 }
+  let _ = parent.box(fn(badge) {
+    let _ = badge
+    .width(view::Live::Is(Some(size)))
+    .height(view::Live::Is(Some(size)))
+    .radius(view::Live::Is(r))
+    .shrink(view::Live::Is(0.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
     .ground(view::Live::By(fn() {
-      if active_tab.get() != 3 && selected_id.get() == rec_id {
-        accent_green_soft()
-      } else if row.pointed() {
-        lg::surface().row_hover
+      if is_local {
+        if lg::is_dark() { 0xF59E0B24L } else { 0xD977061CL }
       } else {
-        0x00000000L
+        accent_green_soft()
       }
     }))
-    .on_press(fn() { select_recording_id(rec_id) })
+    let _ = badge.box(fn(dot) {
+      let _ = dot
+      .width(view::Live::Is(Some(dot_sz)))
+      .height(view::Live::Is(Some(dot_sz)))
+      .radius(view::Live::Is(dot_sz / 2.0))
+      .ground(view::Live::By(fn() {
+        if is_local { 0xF59E0BFFL } else { accent_green() }
+      }))
+    })
+  })
+}
 
-    let _ = row.box(fn(top) {
-      let _ = top
-      .row(view::Live::Is(true))
-      .gap(view::Live::Is(6.0))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+fn build_sidebar_recording_row(parent : view::View, item : RecordingItem, show_bucket : Bool) -> Unit {
+  let rec_id = item.id
+  let bucket = date_bucket_label(item.created_label)
+  let _ = parent.box(fn(wrap) {
+    let _ = wrap.gap(view::Live::Is(2.0))
 
-      let _ = top.box(fn(dot) {
-        let _ = dot
-        .width(view::Live::Is(Some(6.0)))
-        .height(view::Live::Is(Some(6.0)))
-        .radius(view::Live::Is(3.0))
-        .shrink(view::Live::Is(0.0))
-        .ground(view::Live::By(fn() { status_dot_color(item.status) }))
+    if show_bucket {
+      let _ = wrap.box(fn(hdr) {
+        let _ = hdr
+        .padding(view::Live::Is((8.0, 10.0, 8.0, 3.0)))
+        .words(
+          view::Live::Is(bucket),
+          look=view::WordsLook::{ ..view::words_plain, size: 10.0, weight: 600, line: 13.0, wrap: false },
+        )
+        .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
       })
-      let _ = top.box(fn(t) {
+    }
+
+    let _ = wrap.box(fn(row) {
+      let _ = row
+      .row(view::Live::Is(true))
+      .height(view::Live::Is(Some(32.0)))
+      .padding(view::Live::Is((8.0, 0.0, 8.0, 0.0)))
+      .gap(view::Live::Is(8.0))
+      .radius(view::Live::Is(8.0))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .presses(view::Live::Is(true))
+      .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+      .says(view::Live::Is(Some(view::said(view::Role::Button, label=item.title))))
+      .ground(view::Live::By(fn() {
+        if active_tab.get() != 3 && selected_id.get() == rec_id {
+          if lg::is_dark() { 0xFFFFFF16L } else { 0x00000010L }
+        } else if row.pointed() {
+          lg::surface().row_hover
+        } else {
+          0x00000000L
+        }
+      }))
+      .on_press(fn() { select_recording_id(rec_id) })
+
+      build_source_badge(row, item.is_local, 20.0)
+
+      let _ = row.box(fn(t) {
         let _ = t
         .grow(view::Live::Is(1.0))
         .basis(view::Live::Is(Some(0.0)))
         .clip()
         .words(
           view::Live::Is(item.title),
-          look=view::WordsLook::{ ..view::words_plain, size: 12.5, weight: 600, line: 17.0, wrap: false },
+          look=view::WordsLook::{ ..view::words_plain, size: 13.0, weight: 400, line: 17.0, wrap: false },
         )
         .ink(view::Live::By(fn() {
-          if active_tab.get() != 3 && selected_id.get() == rec_id { accent_green() } else { lg::surface().ink }
+          if active_tab.get() != 3 && selected_id.get() == rec_id {
+            lg::surface().ink
+          } else {
+            lg::surface().ink_secondary
+          }
         }))
       })
-    })
-
-    let sub_text = "\{status_display_label(item.status)} · \{format_duration_ms(item.duration_ms)} · \{item.created_label}"
-    let _ = row.box(fn(s) {
-      let _ = s
-      .padding(view::Live::Is((12.0, 0.0, 0.0, 0.0)))
-      .words(
-        view::Live::Is(sub_text),
-        look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 400, line: 14.0, wrap: false },
-      )
-      .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
     })
   })
 }
@@ -133,387 +250,519 @@ fn build_library_sidebar(parent : view::View) -> Unit {
   let _ = parent.box(fn(sb) {
     let _ = sb
     .fill()
-    .padding(view::Live::Is((12.0, 12.0, 12.0, 12.0)))
+    .padding(view::Live::Is((14.0, 12.0, 14.0, 12.0)))
     .gap(view::Live::Is(10.0))
     .ground(view::Live::By(fn() { lg::surface().sidebar }))
 
-    let _ = sb.box(fn(brand) {
-      let _ = brand
-      .row(view::Live::Is(true))
-      .gap(view::Live::Is(8.0))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      .padding(view::Live::Is((2.0, 2.0, 2.0, 2.0)))
-
-      build_brand_tile(brand, fn() { active_tab.set(0) })
-
-      let _ = brand.box(fn(col) {
-        let _ = col.grow(view::Live::Is(1.0)).gap(view::Live::Is(1.0))
-        let _ = col.box(fn(t) {
-          let _ = t
-          .words(
-            view::Live::Is("Recappi Mini"),
-            look=view::WordsLook::{ ..view::words_plain, size: 13.5, weight: 700, line: 17.0, wrap: false },
-          )
-          .ink(view::Live::By(fn() { lg::surface().ink }))
-        })
-        let _ = col.box(fn(sub) {
-          let _ = sub
-          .words(
-            view::Live::By(fn() {
-              let _ = account_ver.get()
-              if account_ref.v.signed_in { "Cloud Synced" } else { "Local & Preview" }
-            }),
-            look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 500, line: 13.0, wrap: false },
-          )
-          .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
-        })
-      })
-
-      let _ = brand.box(fn(th) {
-        let _ = th
-        .width(view::Live::Is(Some(26.0)))
-        .height(view::Live::Is(Some(26.0)))
-        .radius(view::Live::Is(7.0))
-        .shrink(view::Live::Is(0.0))
-        .lines_up(view::Live::Is(Some(view::Along::Middle)))
-        .lies_along(view::Live::Is(view::Lies::Middle))
-        .presses(view::Live::Is(true))
-        .cursor(view::Live::Is(Some(view::Cursor::Hand)))
-        .says(view::Live::Is(Some(view::said(view::Role::Button, label="Toggle Theme"))))
-        .ground(view::Live::By(fn() {
-          if th.pointed() { lg::surface().row_hover } else { 0x00000000L }
-        }))
-        .on_press(fn() { toggle_theme() })
-        let _ = lg::icon_node(th, lg::IconKind::Sparkles, size=13.0, ink=fn() { lg::surface().ink_secondary })
-      })
-    })
-
-    let _ = sb.box(fn(actions) {
-      let _ = actions
-      .row(view::Live::Is(true))
-      .gap(view::Live::Is(6.0))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
-
-      actions.show(
-        fn() { !is_recording.get() },
-        fn(slot) {
-          let _ = slot.grow(view::Live::Is(1.0))
-          build_chip_button(slot, fn() { "New Recording" }, true, false, fn() {
-            show_pill_window()
-            start_recording()
-          })
-        },
-      )
-      actions.show(
-        fn() { is_recording.get() },
-        fn(slot) {
-          let _ = slot.grow(view::Live::Is(1.0))
-          build_chip_button(slot, fn() { "Stop \{format_mmss(elapsed_secs.get())}" }, false, true, fn() {
-            stop_recording()
-          })
-        },
-      )
-      build_chip_button(actions, fn() { if caption_visible.get() { "Captions On" } else { "Captions" } }, false, false, fn() {
-        toggle_caption_window()
-      })
-    })
-
-    let _ = lg::liquid_text_field_node(
-      sb,
-      search_field,
-      placeholder="Search recordings...",
-      show_label=false,
-      clearable=true,
-    )
-
-    let _ = ui::scroll_box(sb, fn(list) {
-      let _ = list.gap(view::Live::Is(3.0))
-      list.each(
-        fn() {
-          let _ = recordings_ver.get()
-          let q = search_field.text().trim()
-          let all = recordings_ref.v
-          let out : Array[RecordingItem] = []
-          let mut i = 0
-          while i < all.length() {
-            let it = all[i]
-            if q == "" || str_contains_ci(it.title, q) || str_contains_ci(it.status, q) {
-              out.push(it)
-            }
-            i += 1
-          }
-          out
-        },
-        fn(it) { "\{it.id}:\{it.status}:\{it.title}:\{it.duration_ms}" },
-        fn(slot, it_sig) { build_sidebar_recording_row(slot, it_sig.untracked()) },
-      )
-    })
-
     let _ = sb.box(fn(acct) {
       let _ = acct
-      .padding(view::Live::Is((10.0, 9.0, 10.0, 9.0)))
-      .gap(view::Live::Is(6.0))
-      .radius(view::Live::Is(10.0))
+      .row(view::Live::Is(true))
+      .padding(view::Live::Is((6.0, 6.0, 6.0, 6.0)))
+      .gap(view::Live::Is(9.0))
+      .radius(view::Live::Is(14.0))
       .shrink(view::Live::Is(0.0))
+      .lines_up(view::Live::Is(Some(view::Along::Start)))
       .presses(view::Live::Is(true))
       .cursor(view::Live::Is(Some(view::Cursor::Hand)))
       .says(view::Live::Is(Some(view::said(view::Role::Button, label="Account and Settings"))))
       .ground(view::Live::By(fn() {
         if active_tab.get() == 3 {
-          accent_green_soft()
+          if lg::is_dark() { 0xFFFFFF14L } else { 0x0000000EL }
         } else if acct.pointed() {
           lg::surface().row_hover
         } else {
-          lg::surface().card_secondary
+          0x00000000L
         }
       }))
-      .edge(view::Live::By(fn() { (lg::hairline_w, lg::surface().separator) }))
       .on_press(fn() { active_tab.set(3) })
 
-      let _ = acct.box(fn(top) {
-        let _ = top
-        .row(view::Live::Is(true))
-        .gap(view::Live::Is(6.0))
-        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      build_brand_tile(acct, fn() { active_tab.set(3) })
 
-        let _ = top.box(fn(name) {
-          let _ = name
-          .grow(view::Live::Is(1.0))
+      let _ = acct.box(fn(col) {
+        let _ = col.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).gap(view::Live::Is(1.0))
+        let _ = col.box(fn(t) {
+          let _ = t
+          .clip()
           .words(
             view::Live::By(fn() {
               let _ = account_ver.get()
               let a = account_ref.v
               if a.signed_in {
-                if a.email != "" { a.email } else { a.name }
+                if a.name != "" { a.name } else { a.email }
               } else {
-                "Sign in to Recappi Cloud"
+                "Recappi Mini"
               }
             }),
-            look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 600, line: 15.0, wrap: false },
+            look=view::WordsLook::{ ..view::words_plain, size: 13.0, weight: 600, line: 16.0, wrap: false },
           )
           .ink(view::Live::By(fn() { lg::surface().ink }))
         })
-        let _ = top.box(fn(plan) {
-          let _ = plan
+        let _ = col.box(fn(sub) {
+          let _ = sub
+          .clip()
           .words(
             view::Live::By(fn() {
+              let _ = account_ver.get()
               let _ = billing_ver.get()
-              billing_ref.v.plan_name
+              if account_ref.v.signed_in {
+                "\{billing_ref.v.plan_name} · \{billing_ref.v.used_minutes.to_int()}m used"
+              } else {
+                "Sign in to sync…"
+              }
             }),
-            look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 600, line: 14.0, wrap: false },
+            look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 400, line: 14.0, wrap: false },
           )
-          .ink(view::Live::By(fn() { accent_green() }))
+          .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
         })
       })
 
-      let _ = lg::liquid_progress_bar_node(
-        acct,
-        fn() {
-          let _ = billing_ver.get()
-          let b = billing_ref.v
-          if b.unlimited || b.limit_minutes <= 0.0 {
-            Some(0.15)
-          } else {
-            let r = b.used_minutes / b.limit_minutes
-            Some(if r > 1.0 { 1.0 } else if r < 0.02 { 0.02 } else { r })
-          }
-        },
-        tint=0x34D399FFL,
-        height=5.0,
+      let _ = acct.box(fn(ch) {
+        let _ = ch.padding(view::Live::Is((0.0, 2.0, 0.0, 0.0)))
+        let _ = lg::icon_node(ch, lg::IconKind::ChevronDown, size=11.0, ink=fn() { lg::surface().ink_tertiary })
+      })
+    })
+
+    let _ = sb.box(fn(search_wrap) {
+      let _ = search_wrap.shrink(view::Live::Is(0.0))
+      let _ = lg::liquid_text_field_node(
+        search_wrap,
+        search_field,
+        placeholder="Search recordings",
+        show_label=false,
+        clearable=true,
       )
+    })
+
+    let _ = sb.box(fn(list_wrap) {
+      let _ = list_wrap.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0)))
+      let _ = ui::scroll_box(list_wrap, fn(list) {
+        let _ = list.gap(view::Live::Is(2.0))
+        list.each(
+          fn() {
+            let _ = recordings_ver.get()
+            let q = search_field.text().trim()
+            let all = recordings_ref.v
+            let out : Array[(RecordingItem, Bool)] = []
+            let mut last_bucket = ""
+            let mut i = 0
+            while i < all.length() {
+              let it = all[i]
+              if q == "" || str_contains_ci(it.title, q) || str_contains_ci(it.status, q) {
+                let b = date_bucket_label(it.created_label)
+                let show_b = b != last_bucket
+                last_bucket = b
+                out.push((it, show_b))
+              }
+              i += 1
+            }
+            out
+          },
+          fn(pair) {
+            let (it, sb_flag) = pair
+            "\{it.id}:\{it.status}:\{it.title}:\{sb_flag}"
+          },
+          fn(slot, pair_sig) {
+            let (it, sb_flag) = pair_sig.untracked()
+            build_sidebar_recording_row(slot, it, sb_flag)
+          },
+        )
+      })
+    })
+
+    build_hairline(sb)
+
+    let _ = sb.box(fn(foot) {
+      let _ = foot
+      .row(view::Live::Is(true))
+      .gap(view::Live::Is(6.0))
+      .shrink(view::Live::Is(0.0))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
+      foot.show(
+        fn() { !is_recording.get() },
+        fn(slot) {
+          let _ = slot.grow(view::Live::Is(1.0))
+          let _ = slot.box(fn(rec_btn) {
+            let _ = rec_btn
+            .row(view::Live::Is(true))
+            .height(view::Live::Is(Some(30.0)))
+            .padding(view::Live::Is((10.0, 0.0, 10.0, 0.0)))
+            .gap(view::Live::Is(7.0))
+            .radius(view::Live::Is(8.0))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .presses(view::Live::Is(true))
+            .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+            .says(view::Live::Is(Some(view::said(view::Role::Button, label="New Recording"))))
+            .ground(view::Live::By(fn() {
+              if rec_btn.pointed() { lg::surface().row_hover } else { lg::surface().card_secondary }
+            }))
+            .edge(view::Live::By(fn() { (lg::hairline_w, lg::surface().separator) }))
+            .on_press(fn() {
+              show_pill_window()
+              start_recording()
+            })
+
+            let _ = rec_btn.box(fn(dot) {
+              let _ = dot
+              .width(view::Live::Is(Some(7.0)))
+              .height(view::Live::Is(Some(7.0)))
+              .radius(view::Live::Is(3.5))
+              .shrink(view::Live::Is(0.0))
+              .ground(view::Live::By(fn() { accent_green() }))
+            })
+            let _ = rec_btn.box(fn(lbl) {
+              let _ = lbl
+              .grow(view::Live::Is(1.0))
+              .words(
+                view::Live::Is("New Recording"),
+                look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: false },
+              )
+              .ink(view::Live::By(fn() { lg::surface().ink }))
+            })
+          })
+        },
+      )
+
+      foot.show(
+        fn() { is_recording.get() },
+        fn(slot) {
+          let _ = slot.grow(view::Live::Is(1.0))
+          build_outline_btn(slot, fn() { "Stop \{format_mmss(elapsed_secs.get())}" }, false, true, fn() {
+            stop_recording()
+          })
+        },
+      )
+
+      let _ = foot.box(fn(cap_btn) {
+        let _ = cap_btn
+        .width(view::Live::Is(Some(30.0)))
+        .height(view::Live::Is(Some(30.0)))
+        .radius(view::Live::Is(8.0))
+        .shrink(view::Live::Is(0.0))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .lies_along(view::Live::Is(view::Lies::Middle))
+        .presses(view::Live::Is(true))
+        .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+        .says(view::Live::Is(Some(view::said(view::Role::Button, label="Toggle Live Captions"))))
+        .ground(view::Live::By(fn() {
+          if caption_visible.get() {
+            accent_green_soft()
+          } else if cap_btn.pointed() {
+            lg::surface().row_hover
+          } else {
+            0x00000000L
+          }
+        }))
+        .on_press(fn() { toggle_caption_window() })
+        let _ = lg::icon_node(cap_btn, lg::IconKind::Sparkles, size=13.0, ink=fn() {
+          if caption_visible.get() { accent_green() } else { lg::surface().ink_secondary }
+        })
+      })
     })
   })
 }
 
-fn build_playback_card(parent : view::View) -> Unit {
-  let _ = lg::surface_card_node(parent, radius=24.0, pad=12.0, fn(card) {
-    let _ = card
-    .row(view::Live::Is(true))
-    .gap(view::Live::Is(12.0))
+fn build_floating_playback_bar(parent : view::View) -> Unit {
+  let _ = parent.box(fn(dock) {
+    let _ = dock
+    .shrink(view::Live::Is(0.0))
+    .padding(view::Live::Is((24.0, 6.0, 24.0, 14.0)))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
 
-    let _ = card.box(fn(play_btn) {
-      let _ = play_btn
-      .width(view::Live::Is(Some(36.0)))
-      .height(view::Live::Is(Some(36.0)))
-      .radius(view::Live::Is(12.0))
-      .shrink(view::Live::Is(0.0))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      .lies_along(view::Live::Is(view::Lies::Middle))
-      .presses(view::Live::Is(true))
-      .cursor(view::Live::Is(Some(view::Cursor::Hand)))
-      .says(view::Live::By(fn() {
-        Some(view::said(view::Role::Button, label=if play_playing.get() { "Pause" } else { "Play" }))
-      }))
-      .ground(view::Live::By(fn() { accent_green() }))
-      .on_press(fn() { rc_play_toggle() })
+    let _ = lg::liquid_panel_shell_node(
+      dock,
+      radius=22.0,
+      fn(bar) {
+        let _ = bar
+        .row(view::Live::Is(true))
+        .height(view::Live::Is(Some(44.0)))
+        .padding(view::Live::Is((8.0, 0.0, 12.0, 0.0)))
+        .gap(view::Live::Is(12.0))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
 
-      let _ = play_btn.box(fn(lbl) {
-        let _ = lbl
-        .words(
-          view::Live::By(fn() { if play_playing.get() { "II" } else { "▶" } }),
-          look=view::WordsLook::{ ..view::words_plain, size: 13.0, weight: 700, line: 16.0, wrap: false },
-        )
-        .ink(view::Live::Is(0xFFFFFFFFL))
-      })
-    })
-
-    let _ = card.box(fn(wf) {
-      let _ = wf
-      .row(view::Live::Is(true))
-      .grow(view::Live::Is(1.0))
-      .height(view::Live::Is(Some(34.0)))
-      .gap(view::Live::Is(2.0))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
-
-      let mut i = 0
-      while i < 64 {
-        let idx = i
-        let _ = wf.box(fn(bar_hit) {
-          let _ = bar_hit
-          .grow(view::Live::Is(1.0))
-          .basis(view::Live::Is(Some(0.0)))
-          .height(view::Live::Is(Some(32.0)))
+        let _ = bar.box(fn(play_btn) {
+          let _ = play_btn
+          .width(view::Live::Is(Some(28.0)))
+          .height(view::Live::Is(Some(28.0)))
+          .radius(view::Live::Is(14.0))
+          .shrink(view::Live::Is(0.0))
           .lines_up(view::Live::Is(Some(view::Along::Middle)))
           .lies_along(view::Live::Is(view::Lies::Middle))
           .presses(view::Live::Is(true))
           .cursor(view::Live::Is(Some(view::Cursor::Hand)))
-          .on_press(fn() {
-            let dur = play_dur_ms.untracked()
-            if dur > 0 {
-              let ms = (dur.to_double() * (idx.to_double() / 64.0)).to_int()
-              play_pos_ms.set(ms)
-              rc_play_seek(ms)
-            }
-          })
+          .says(view::Live::By(fn() {
+            Some(view::said(view::Role::Button, label=if play_playing.get() { "Pause" } else { "Play" }))
+          }))
+          .ground(view::Live::By(fn() { accent_green() }))
+          .on_press(fn() { rc_play_toggle() })
 
-          let _ = bar_hit.box(fn(bar) {
-            let _ = bar
-            .width(view::Live::Is(Some(3.0)))
-            .height(view::Live::By(fn() {
-              let _ = play_peaks_ver.get()
-              let peaks = play_peaks_ref.v
-              let v = if idx < peaks.length() { peaks[idx] } else { 0.2 }
-              let c = if v < 0.12 { 0.12 } else if v > 1.0 { 1.0 } else { v }
-              Some(4.0 + c * 24.0)
-            }))
-            .radius(view::Live::Is(1.5))
-            .ground(view::Live::By(fn() {
-              let dur = play_dur_ms.get()
-              let pos = play_pos_ms.get()
-              let played_bars = if dur > 0 { (pos.to_double() / dur.to_double() * 64.0).to_int() } else { 0 }
-              if idx <= played_bars { accent_green() } else { waveform_unlit() }
-            }))
+          let _ = play_btn.box(fn(lbl) {
+            let _ = lbl
+            .words(
+              view::Live::By(fn() { if play_playing.get() { "II" } else { "▶" } }),
+              look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 700, line: 14.0, wrap: false },
+            )
+            .ink(view::Live::Is(0xFFFFFFFFL))
           })
         })
-        i += 1
-      }
-    })
 
-    let _ = card.box(fn(time_box) {
-      let _ = time_box
-      .shrink(view::Live::Is(0.0))
-      .words(
-        view::Live::By(fn() { "\{format_duration_ms(play_pos_ms.get())} / \{format_duration_ms(play_dur_ms.get())}" }),
-        look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 600, line: 16.0, wrap: false },
-      )
-      .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
-    })
+        let _ = bar.box(fn(meta) {
+          let _ = meta.shrink(view::Live::Is(0.0)).gap(view::Live::Is(1.0))
+          let _ = meta.box(fn(src) {
+            let _ = src
+            .words(
+              view::Live::By(fn() {
+                let _ = recordings_ver.get()
+                let _ = selected_id.get()
+                match selected_recording() {
+                  Some(r) => if r.is_local { "Local WAV" } else { "Cloud Audio" }
+                  None => "Audio"
+                }
+              }),
+              look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 500, line: 13.0, wrap: false },
+            )
+            .ink(view::Live::By(fn() { glass_ink_tertiary() }))
+          })
+          let _ = meta.box(fn(tm) {
+            let _ = tm
+            .words(
+              view::Live::By(fn() { "\{format_duration_ms(play_pos_ms.get())} / \{format_duration_ms(play_dur_ms.get())}" }),
+              look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 500, line: 14.0, wrap: false },
+            )
+            .ink(view::Live::By(fn() { glass_ink_secondary() }))
+          })
+        })
 
-    build_chip_button(
-      card,
-      fn() {
-        let r = play_rate.get()
-        if r == 1.0 { "1x" } else if r == 1.25 { "1.25x" } else if r == 1.5 { "1.5x" } else { "2x" }
+        let _ = bar.box(fn(wf) {
+          let _ = wf
+          .row(view::Live::Is(true))
+          .grow(view::Live::Is(1.0))
+          .basis(view::Live::Is(Some(0.0)))
+          .height(view::Live::Is(Some(28.0)))
+          .gap(view::Live::Is(2.0))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
+          let mut i = 0
+          while i < 64 {
+            let idx = i
+            let _ = wf.box(fn(bar_hit) {
+              let _ = bar_hit
+              .grow(view::Live::Is(1.0))
+              .basis(view::Live::Is(Some(0.0)))
+              .height(view::Live::Is(Some(26.0)))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              .lies_along(view::Live::Is(view::Lies::Middle))
+              .presses(view::Live::Is(true))
+              .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+              .on_press(fn() {
+                let dur = play_dur_ms.untracked()
+                if dur > 0 {
+                  let ms = (dur.to_double() * (idx.to_double() / 64.0)).to_int()
+                  play_pos_ms.set(ms)
+                  rc_play_seek(ms)
+                }
+              })
+
+              let _ = bar_hit.box(fn(b) {
+                let _ = b
+                .width(view::Live::Is(Some(2.5)))
+                .height(view::Live::By(fn() {
+                  let _ = play_peaks_ver.get()
+                  let peaks = play_peaks_ref.v
+                  let v = if idx < peaks.length() { peaks[idx] } else { 0.2 }
+                  let c = if v < 0.12 { 0.12 } else if v > 1.0 { 1.0 } else { v }
+                  Some(4.0 + c * 18.0)
+                }))
+                .radius(view::Live::Is(1.25))
+                .ground(view::Live::By(fn() {
+                  let dur = play_dur_ms.get()
+                  let pos = play_pos_ms.get()
+                  let played_bars = if dur > 0 { (pos.to_double() / dur.to_double() * 64.0).to_int() } else { 0 }
+                  if idx <= played_bars { accent_green() } else { waveform_unlit() }
+                }))
+              })
+            })
+            i += 1
+          }
+        })
+
+        let _ = bar.box(fn(spd) {
+          let _ = spd
+          .height(view::Live::Is(Some(24.0)))
+          .padding(view::Live::Is((8.0, 0.0, 8.0, 0.0)))
+          .radius(view::Live::Is(10.0))
+          .shrink(view::Live::Is(0.0))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .lies_along(view::Live::Is(view::Lies::Middle))
+          .presses(view::Live::Is(true))
+          .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+          .says(view::Live::Is(Some(view::said(view::Role::Button, label="Playback Speed"))))
+          .ground(view::Live::By(fn() {
+            if spd.pointed() {
+              if lg::is_dark() { 0xFFFFFF1AL } else { 0x00000012L }
+            } else {
+              if lg::is_dark() { 0xFFFFFF0EL } else { 0x00000008L }
+            }
+          }))
+          .on_press(fn() { cycle_playback_rate() })
+
+          let _ = spd.box(fn(lbl) {
+            let _ = lbl
+            .words(
+              view::Live::By(fn() {
+                let r = play_rate.get()
+                if r == 1.0 { "1×" } else if r == 1.25 { "1.25×" } else if r == 1.5 { "1.5×" } else { "2×" }
+              }),
+              look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 600, line: 14.0, wrap: false },
+            )
+            .ink(view::Live::By(fn() { glass_ink_primary() }))
+          })
+        })
       },
-      false,
-      false,
-      fn() { cycle_playback_rate() },
     )
   })
 }
 
 fn build_summary_tab(parent : view::View) -> Unit {
   let _ = parent.box(fn(col) {
-    let _ = col.gap(view::Live::Is(12.0))
+    let _ = col.gap(view::Live::Is(14.0))
 
-    let _ = lg::surface_card_node(col, radius=24.0, pad=14.0, fn(card) {
-      let _ = card.gap(view::Live::Is(6.0))
-      let _ = card.box(fn(lbl) {
+    let _ = col.box(fn(hero) {
+      let _ = hero
+      .padding(view::Live::Is((22.0, 20.0, 22.0, 20.0)))
+      .gap(view::Live::Is(10.0))
+      .radius(view::Live::Is(14.0))
+      .ground(view::Live::By(fn() { lg::surface().card }))
+      .edge(view::Live::By(fn() { (lg::hairline_w, lg::surface().separator) }))
+
+      let _ = hero.box(fn(lbl) {
         let _ = lbl
         .words(
-          view::Live::Is("TL;DR"),
-          look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 700, line: 15.0, wrap: false },
+          view::Live::Is("SUMMARY"),
+          look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 600, line: 14.0, wrap: false },
         )
-        .ink(view::Live::By(fn() { accent_green() }))
+        .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
       })
-      let _ = card.box(fn(txt) {
+
+      let _ = hero.box(fn(txt) {
         let _ = txt
         .words(
           view::Live::By(fn() {
             let _ = detail_ver.get()
             let d = detail_ref.v
             if detail_loading.get() {
-              "Loading transcript & AI summary..."
+              "Loading transcript and AI summary…"
             } else if d.tldr != "" {
               d.tldr
             } else if d.summary_markdown != "" {
               d.summary_markdown
             } else {
-              "No AI summary generated yet. Click Summarize to generate insights."
+              "No AI summary generated yet. Click Summarize above to generate structured notes."
             }
           }),
-          look=view::WordsLook::{ ..view::words_plain, size: 13.0, weight: 400, line: 19.5, wrap: true },
+          look=view::WordsLook::{ ..view::words_plain, size: 14.0, weight: 400, line: 22.0, wrap: true },
         )
         .ink(view::Live::By(fn() { lg::surface().ink }))
       })
     })
 
-    col.each(
+    col.show(
       fn() {
         let _ = detail_ver.get()
-        detail_ref.v.sections
+        detail_ref.v.sections.length() > 0
       },
-      fn(sec) { "\{sec.title}:\{sec.items.length()}" },
-      fn(slot, sec_sig) {
-        let sec = sec_sig.untracked()
-        let _ = lg::surface_card_node(slot, radius=24.0, pad=14.0, fn(card) {
-          let _ = card.gap(view::Live::Is(8.0))
-          let _ = card.box(fn(h) {
-            let _ = h
-            .words(
-              view::Live::Is(sec.title),
-              look=view::WordsLook::{ ..view::words_plain, size: 13.0, weight: 700, line: 18.0, wrap: false },
-            )
-            .ink(view::Live::By(fn() { lg::surface().ink }))
-          })
-          let mut i = 0
-          while i < sec.items.length() {
-            let line = sec.items[i]
-            let _ = card.box(fn(row) {
-              let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(8.0))
-              let _ = row.box(fn(dot) {
-                let _ = dot
-                .width(view::Live::Is(Some(5.0)))
-                .height(view::Live::Is(Some(5.0)))
-                .radius(view::Live::Is(2.5))
-                .shrink(view::Live::Is(0.0))
-                .margin(view::Live::Is((0.0, 7.0, 0.0, 0.0)))
-                .ground(view::Live::By(fn() { accent_green() }))
+      fn(slot) {
+        let _ = slot.box(fn(grouped) {
+          let _ = grouped
+          .padding(view::Live::Is((22.0, 20.0, 22.0, 20.0)))
+          .gap(view::Live::Is(18.0))
+          .radius(view::Live::Is(14.0))
+          .ground(view::Live::By(fn() { lg::surface().card }))
+          .edge(view::Live::By(fn() { (lg::hairline_w, lg::surface().separator) }))
+
+          grouped.each(
+            fn() {
+              let _ = detail_ver.get()
+              let secs = detail_ref.v.sections
+              let indexed : Array[(Int, SummarySection)] = []
+              let mut i = 0
+              while i < secs.length() {
+                indexed.push((i, secs[i]))
+                i += 1
+              }
+              indexed
+            },
+            fn(p) {
+              let (idx, sec) = p
+              "\{idx}:\{sec.title}:\{sec.items.length()}"
+            },
+            fn(sec_slot, p_sig) {
+              let (idx, sec) = p_sig.untracked()
+              let is_action = sec.title == "Action Items" || sec.title == "Next steps"
+              let sec_label = if sec.title == "Key Points" {
+                "KEY INSIGHTS"
+              } else if sec.title == "Decisions" {
+                "DECISIONS"
+              } else if sec.title == "Action Items" {
+                "NEXT STEPS"
+              } else {
+                sec.title
+              }
+
+              let _ = sec_slot.box(fn(blk) {
+                let _ = blk.gap(view::Live::Is(10.0))
+
+                if idx > 0 {
+                  build_hairline(blk)
+                  let _ = blk.box(fn(sp) { let _ = sp.height(view::Live::Is(Some(4.0))) })
+                }
+
+                let _ = blk.box(fn(h) {
+                  let _ = h
+                  .words(
+                    view::Live::Is(sec_label),
+                    look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 600, line: 14.0, wrap: false },
+                  )
+                  .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
+                })
+
+                let _ = blk.box(fn(items_col) {
+                  let _ = items_col.gap(view::Live::Is(10.0))
+                  let mut i = 0
+                  while i < sec.items.length() {
+                    let line = sec.items[i]
+                    let _ = items_col.box(fn(row) {
+                      let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(8.0))
+                      let _ = row.box(fn(gutter) {
+                        let _ = gutter
+                        .width(view::Live::Is(Some(16.0)))
+                        .shrink(view::Live::Is(0.0))
+                        .padding(view::Live::Is((0.0, 2.0, 0.0, 0.0)))
+                        .words(
+                          view::Live::Is(if is_action { "✓" } else { "•" }),
+                          look=view::WordsLook::{ ..view::words_plain, size: 12.5, weight: 600, line: 18.0, wrap: false },
+                        )
+                        .ink(view::Live::By(fn() {
+                          if is_action { accent_green() } else { lg::surface().ink_tertiary }
+                        }))
+                      })
+                      let _ = row.box(fn(t) {
+                        let _ = t
+                        .grow(view::Live::Is(1.0))
+                        .basis(view::Live::Is(Some(0.0)))
+                        .words(
+                          view::Live::Is(line),
+                          look=view::WordsLook::{ ..view::words_plain, size: 13.5, weight: 400, line: 21.0, wrap: true },
+                        )
+                        .ink(view::Live::By(fn() { lg::surface().ink }))
+                      })
+                    })
+                    i += 1
+                  }
+                })
               })
-              let _ = row.box(fn(t) {
-                let _ = t
-                .grow(view::Live::Is(1.0))
-                .basis(view::Live::Is(Some(0.0)))
-                .words(
-                  view::Live::Is(line),
-                  look=view::WordsLook::{ ..view::words_plain, size: 12.5, weight: 400, line: 18.5, wrap: true },
-                )
-                .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
-              })
-            })
-            i += 1
-          }
+            },
+          )
         })
       },
     )
@@ -521,26 +770,26 @@ fn build_summary_tab(parent : view::View) -> Unit {
 }
 
 fn build_transcript_tab(parent : view::View) -> Unit {
-  let _ = lg::surface_card_node(parent, radius=24.0, pad=12.0, fn(card) {
-    let _ = card.gap(view::Live::Is(4.0))
+  let _ = parent.box(fn(col) {
+    let _ = col.gap(view::Live::Is(6.0))
 
-    card.show(
+    col.show(
       fn() {
         let _ = detail_ver.get()
         detail_ref.v.segments.length() == 0
       },
       fn(empty) {
         let _ = empty
-        .padding(view::Live::Is((8.0, 12.0, 8.0, 12.0)))
+        .padding(view::Live::Is((16.0, 24.0, 16.0, 24.0)))
         .words(
           view::Live::Is("No transcript segments available yet."),
-          look=view::WordsLook::{ ..view::words_plain, size: 12.5, weight: 400, line: 18.0, wrap: true },
+          look=view::WordsLook::{ ..view::words_plain, size: 13.5, weight: 400, line: 20.0, wrap: true },
         )
         .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
       },
     )
 
-    card.each(
+    col.each(
       fn() {
         let _ = detail_ver.get()
         detail_ref.v.segments
@@ -552,8 +801,8 @@ fn build_transcript_tab(parent : view::View) -> Unit {
         let en_ms = seg.end_ms
         let _ = slot.box(fn(row) {
           let _ = row
-          .padding(view::Live::Is((10.0, 8.0, 10.0, 8.0)))
-          .gap(view::Live::Is(4.0))
+          .padding(view::Live::Is((14.0, 11.0, 14.0, 11.0)))
+          .gap(view::Live::Is(5.0))
           .radius(view::Live::Is(10.0))
           .presses(view::Live::Is(true))
           .cursor(view::Live::Is(Some(view::Cursor::Hand)))
@@ -573,12 +822,16 @@ fn build_transcript_tab(parent : view::View) -> Unit {
           })
 
           let _ = row.box(fn(meta) {
-            let _ = meta.row(view::Live::Is(true)).gap(view::Live::Is(8.0))
+            let _ = meta
+            .row(view::Live::Is(true))
+            .gap(view::Live::Is(8.0))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
             let _ = meta.box(fn(spk) {
               let _ = spk
               .words(
                 view::Live::Is(seg.speaker),
-                look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 600, line: 15.0, wrap: false },
+                look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 600, line: 16.0, wrap: false },
               )
               .ink(view::Live::By(fn() { accent_green() }))
             })
@@ -586,16 +839,17 @@ fn build_transcript_tab(parent : view::View) -> Unit {
               let _ = tm
               .words(
                 view::Live::Is(format_duration_ms(seg.start_ms)),
-                look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 500, line: 15.0, wrap: false },
+                look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 400, line: 15.0, wrap: false },
               )
               .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
             })
           })
+
           let _ = row.box(fn(txt) {
             let _ = txt
             .words(
               view::Live::Is(seg.text),
-              look=view::WordsLook::{ ..view::words_plain, size: 12.5, weight: 400, line: 18.5, wrap: true },
+              look=view::WordsLook::{ ..view::words_plain, size: 14.0, weight: 400, line: 22.0, wrap: true },
             )
             .ink(view::Live::By(fn() { lg::surface().ink }))
           })
@@ -607,7 +861,7 @@ fn build_transcript_tab(parent : view::View) -> Unit {
 
 fn build_ask_tab(parent : view::View) -> Unit {
   let _ = parent.box(fn(col) {
-    let _ = col.gap(view::Live::Is(12.0))
+    let _ = col.gap(view::Live::Is(16.0))
 
     col.show(
       fn() {
@@ -615,7 +869,7 @@ fn build_ask_tab(parent : view::View) -> Unit {
         ask_suggestions_ref.v.length() > 0
       },
       fn(sug_wrap) {
-        let _ = sug_wrap.row(view::Live::Is(true)).gap(view::Live::Is(6.0))
+        let _ = sug_wrap.row(view::Live::Is(true)).gap(view::Live::Is(8.0))
         sug_wrap.each(
           fn() {
             let _ = ask_ver.get()
@@ -624,108 +878,129 @@ fn build_ask_tab(parent : view::View) -> Unit {
           fn(s) { s },
           fn(slot, s_sig) {
             let s = s_sig.untracked()
-            build_chip_button(slot, fn() { s }, false, false, fn() {
-              cloud_send_ask_message(s)
+            let _ = slot.box(fn(pill) {
+              let _ = pill
+              .height(view::Live::Is(Some(26.0)))
+              .padding(view::Live::Is((11.0, 0.0, 11.0, 0.0)))
+              .radius(view::Live::Is(13.0))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              .presses(view::Live::Is(true))
+              .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+              .ground(view::Live::By(fn() {
+                if pill.pointed() { lg::surface().row_hover } else { 0x00000000L }
+              }))
+              .edge(view::Live::By(fn() { (lg::hairline_w, lg::surface().separator) }))
+              .on_press(fn() { cloud_send_ask_message(s) })
+              let _ = pill.box(fn(lbl) {
+                let _ = lbl
+                .words(
+                  view::Live::Is(s),
+                  look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 500, line: 15.0, wrap: false },
+                )
+                .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
+              })
             })
           },
         )
       },
     )
 
-    let _ = lg::surface_card_node(col, radius=24.0, pad=12.0, fn(thread) {
-      let _ = thread.gap(view::Live::Is(10.0))
+    col.each(
+      fn() {
+        let _ = ask_ver.get()
+        ask_messages_ref.v
+      },
+      fn(m) { "\{m.id}:\{m.text.length()}:\{m.citations.length()}" },
+      fn(slot, m_sig) {
+        let m = m_sig.untracked()
+        let is_user = m.role == "user"
+        let _ = slot.box(fn(msg) {
+          let _ = msg
+          .padding(view::Live::Is((16.0, 14.0, 16.0, 14.0)))
+          .gap(view::Live::Is(8.0))
+          .radius(view::Live::Is(12.0))
+          .ground(view::Live::By(fn() {
+            if is_user { accent_green_soft() } else { lg::surface().card }
+          }))
+          .edge(view::Live::By(fn() {
+            if is_user { (0.0, 0x00000000L) } else { (lg::hairline_w, lg::surface().separator) }
+          }))
 
-      thread.show(
-        fn() {
-          let _ = ask_ver.get()
-          ask_messages_ref.v.length() == 0
-        },
-        fn(empty) {
-          let _ = empty
-          .padding(view::Live::Is((8.0, 10.0, 8.0, 10.0)))
-          .words(
-            view::Live::Is("Ask AI anything about this recording — decisions, follow-ups, or quotes with timestamps."),
-            look=view::WordsLook::{ ..view::words_plain, size: 12.5, weight: 400, line: 18.0, wrap: true },
-          )
-          .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
-        },
-      )
+          let _ = msg.box(fn(role_lbl) {
+            let _ = role_lbl
+            .words(
+              view::Live::Is(if is_user { "YOU" } else { "ASK AI" }),
+              look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 600, line: 14.0, wrap: false },
+            )
+            .ink(view::Live::By(fn() { if is_user { accent_green() } else { lg::surface().ink_tertiary } }))
+          })
 
-      thread.each(
-        fn() {
-          let _ = ask_ver.get()
-          ask_messages_ref.v
-        },
-        fn(m) { "\{m.id}:\{m.text.length()}:\{m.citations.length()}" },
-        fn(slot, m_sig) {
-          let m = m_sig.untracked()
-          let is_user = m.role == "user"
-          let _ = slot.box(fn(bub) {
-            let _ = bub
-            .padding(view::Live::Is((12.0, 10.0, 12.0, 10.0)))
-            .gap(view::Live::Is(6.0))
-            .radius(view::Live::Is(10.0))
-            .ground(view::Live::By(fn() {
-              if is_user { accent_green_soft() } else { lg::surface().card_secondary }
-            }))
+          let _ = msg.box(fn(body) {
+            let _ = body
+            .words(
+              view::Live::Is(if m.text == "" { "Thinking…" } else { m.text }),
+              look=view::WordsLook::{ ..view::words_plain, size: 13.5, weight: 400, line: 21.5, wrap: true },
+            )
+            .ink(view::Live::By(fn() { lg::surface().ink }))
+          })
 
-            let _ = bub.box(fn(role_lbl) {
-              let _ = role_lbl
-              .words(
-                view::Live::Is(if is_user { "You" } else { "Recappi Ask AI" }),
-                look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 700, line: 14.0, wrap: false },
-              )
-              .ink(view::Live::By(fn() { if is_user { accent_green() } else { lg::surface().ink_tertiary } }))
-            })
-
-            let _ = bub.box(fn(body) {
-              let _ = body
-              .words(
-                view::Live::Is(if m.text == "" { "Thinking..." } else { m.text }),
-                look=view::WordsLook::{ ..view::words_plain, size: 12.5, weight: 400, line: 18.5, wrap: true },
-              )
-              .ink(view::Live::By(fn() { lg::surface().ink }))
-            })
-
-            if m.citations.length() > 0 {
-              let _ = bub.box(fn(cits) {
-                let _ = cits.row(view::Live::Is(true)).gap(view::Live::Is(6.0))
-                let mut k = 0
-                while k < m.citations.length() {
-                  let cit = m.citations[k]
-                  let ms = cit.start_ms
-                  build_chip_button(cits, fn() { "[\{cit.label}]" }, false, false, fn() {
+          if m.citations.length() > 0 {
+            let _ = msg.box(fn(cits) {
+              let _ = cits.row(view::Live::Is(true)).gap(view::Live::Is(6.0))
+              let mut k = 0
+              while k < m.citations.length() {
+                let cit = m.citations[k]
+                let ms = cit.start_ms
+                let _ = cits.box(fn(chip) {
+                  let _ = chip
+                  .height(view::Live::Is(Some(22.0)))
+                  .padding(view::Live::Is((8.0, 0.0, 8.0, 0.0)))
+                  .radius(view::Live::Is(6.0))
+                  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+                  .presses(view::Live::Is(true))
+                  .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+                  .ground(view::Live::By(fn() { accent_green_soft() }))
+                  .on_press(fn() {
                     play_pos_ms.set(ms)
                     rc_play_seek(ms)
                   })
-                  k += 1
-                }
-              })
-            }
-          })
-        },
-      )
-    })
+                  let _ = chip.box(fn(lbl) {
+                    let _ = lbl
+                    .words(
+                      view::Live::Is(cit.label),
+                      look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 600, line: 14.0, wrap: false },
+                    )
+                    .ink(view::Live::By(fn() { accent_green() }))
+                  })
+                })
+                k += 1
+              }
+            })
+          }
+        })
+      },
+    )
 
     let _ = col.box(fn(comp) {
       let _ = comp
       .row(view::Live::Is(true))
       .gap(view::Live::Is(8.0))
+      .padding(view::Live::Is((0.0, 4.0, 0.0, 0.0)))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
 
       let _ = comp.box(fn(fw) {
-        let _ = fw.grow(view::Live::Is(1.0))
+        let _ = fw.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0)))
         let _ = lg::liquid_text_field_node(
           fw,
           ask_field,
-          placeholder="Ask about decisions, action items, or quotes...",
+          placeholder="Ask about decisions, action items, or quotes…",
           show_label=false,
           clearable=true,
         )
       })
-      build_chip_button(
+      build_outline_btn(
         comp,
-        fn() { if ask_streaming.get() { "Streaming..." } else { "Ask AI" } },
+        fn() { if ask_streaming.get() { "Streaming…" } else { "Ask" } },
         true,
         false,
         fn() { cloud_send_ask_message(ask_field.text()) },
@@ -734,208 +1009,378 @@ fn build_ask_tab(parent : view::View) -> Unit {
   })
 }
 
-fn build_account_settings_view(parent : view::View) -> Unit {
-  let _ = parent.box(fn(col) {
-    let _ = col.gap(view::Live::Is(14.0))
+fn build_form_section_title(parent : view::View, title : String) -> Unit {
+  let _ = parent.box(fn(lbl) {
+    let _ = lbl
+    .padding(view::Live::Is((4.0, 4.0, 4.0, 0.0)))
+    .words(
+      view::Live::Is(title),
+      look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 600, line: 14.0, wrap: false },
+    )
+    .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
+  })
+}
 
-    let _ = lg::surface_card_node(col, radius=24.0, pad=14.0, fn(card) {
-      let _ = card.gap(view::Live::Is(10.0))
+fn build_form_row(
+  parent : view::View,
+  title : String,
+  subtitle : String,
+  divider : Bool,
+  trailing : (view::View) -> Unit,
+) -> Unit {
+  if divider { build_hairline(parent) }
+  let _ = parent.box(fn(row) {
+    let _ = row
+    .row(view::Live::Is(true))
+    .padding(view::Live::Is((16.0, 12.0, 16.0, 12.0)))
+    .gap(view::Live::Is(16.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
 
-      let _ = card.box(fn(hdr) {
-        let _ = hdr
-        .row(view::Live::Is(true))
-        .gap(view::Live::Is(8.0))
-        .lines_up(view::Live::Is(Some(view::Along::Middle)))
-
-        let _ = hdr.box(fn(t) {
-          let _ = t
-          .grow(view::Live::Is(1.0))
-          .words(
-            view::Live::Is("Recappi Cloud Account"),
-            look=view::WordsLook::{ ..view::words_plain, size: 15.0, weight: 700, line: 20.0, wrap: false },
-          )
-          .ink(view::Live::By(fn() { lg::surface().ink }))
-        })
-        let _ = hdr.box(fn(orig) {
-          let _ = orig
-          .words(
-            view::Live::Is(cloud_origin()),
-            look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 500, line: 15.0, wrap: false },
-          )
-          .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
-        })
-      })
-
-      card.show(
-        fn() {
-          let _ = account_ver.get()
-          account_ref.v.signed_in
-        },
-        fn(signed) {
-          let _ = signed.gap(view::Live::Is(10.0))
-          let _ = signed.box(fn(info) {
-            let _ = info
-            .words(
-              view::Live::By(fn() {
-                let _ = account_ver.get()
-                let _ = billing_ver.get()
-                let a = account_ref.v
-                let b = billing_ref.v
-                "Signed in as \{a.name} (\{a.email}) · Plan: \{b.plan_name} (\{b.used_minutes.to_int()} / \{b.limit_minutes.to_int()} min)"
-              }),
-              look=view::WordsLook::{ ..view::words_plain, size: 12.5, weight: 400, line: 18.0, wrap: true },
-            )
-            .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
-          })
-          let _ = signed.box(fn(btns) {
-            let _ = btns.row(view::Live::Is(true)).gap(view::Live::Is(8.0))
-            build_chip_button(btns, fn() { "Sync Library" }, true, false, fn() { cloud_refresh_library() })
-            build_chip_button(btns, fn() { "Sign Out" }, false, true, fn() { auth_sign_out() })
-          })
-        },
-      )
-
-      card.show(
-        fn() {
-          let _ = account_ver.get()
-          !account_ref.v.signed_in
-        },
-        fn(out) {
-          let _ = out.gap(view::Live::Is(10.0))
-          let _ = out.box(fn(desc) {
-            let _ = desc
-            .words(
-              view::Live::Is("Sign in with Device Authorization to sync cloud recordings, stream Realtime Live Captions, and use Ask AI. Credentials are stored natively in macOS Keychain / Windows DPAPI."),
-              look=view::WordsLook::{ ..view::words_plain, size: 12.5, weight: 400, line: 18.5, wrap: true },
-            )
-            .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
-          })
-
-          out.show(
-            fn() {
-              let _ = device_login_ver.get()
-              device_login_ref.v.active
-            },
-            fn(dl_box) {
-              let _ = dl_box
-              .padding(view::Live::Is((12.0, 10.0, 12.0, 10.0)))
-              .gap(view::Live::Is(6.0))
-              .radius(view::Live::Is(10.0))
-              .ground(view::Live::By(fn() { accent_green_soft() }))
-
-              let _ = dl_box.box(fn(code) {
-                let _ = code
-                .words(
-                  view::Live::By(fn() {
-                    let _ = device_login_ver.get()
-                    "Verification Code: \{device_login_ref.v.user_code}"
-                  }),
-                  look=view::WordsLook::{ ..view::words_plain, size: 16.0, weight: 700, line: 22.0, wrap: false },
-                )
-                .ink(view::Live::By(fn() { accent_green() }))
-              })
-              let _ = dl_box.box(fn(st) {
-                let _ = st
-                .words(
-                  view::Live::By(fn() {
-                    let _ = device_login_ver.get()
-                    device_login_ref.v.status_text
-                  }),
-                  look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 400, line: 17.0, wrap: true },
-                )
-                .ink(view::Live::By(fn() { lg::surface().ink }))
-              })
-            },
-          )
-
-          let _ = out.box(fn(btns) {
-            let _ = btns.row(view::Live::Is(true)).gap(view::Live::Is(8.0))
-            build_chip_button(btns, fn() { "Sign In with Browser" }, true, false, fn() { auth_start_device_login() })
-            build_chip_button(btns, fn() { "Open Verification URL" }, false, false, fn() {
-              let u = device_login_ref.v.verify_url
-              if u != "" { rc_open_url_str(u) }
-            })
-          })
-        },
-      )
-    })
-
-    let _ = lg::surface_card_node(col, radius=24.0, pad=14.0, fn(card) {
-      let _ = card.gap(view::Live::Is(10.0))
-
-      let _ = card.box(fn(t) {
+    let _ = row.box(fn(left) {
+      let _ = left.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).gap(view::Live::Is(2.0))
+      let _ = left.box(fn(t) {
         let _ = t
         .words(
-          view::Live::Is("Audio, Captions & Native Runtime"),
-          look=view::WordsLook::{ ..view::words_plain, size: 15.0, weight: 700, line: 20.0, wrap: false },
+          view::Live::Is(title),
+          look=view::WordsLook::{ ..view::words_plain, size: 13.0, weight: 500, line: 18.0, wrap: false },
         )
         .ink(view::Live::By(fn() { lg::surface().ink }))
       })
+      if subtitle != "" {
+        let _ = left.box(fn(s) {
+          let _ = s
+          .words(
+            view::Live::Is(subtitle),
+            look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 400, line: 16.0, wrap: true },
+          )
+          .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
+        })
+      }
+    })
 
-      let _ = card.box(fn(row) {
-        let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(8.0))
-        build_chip_button(row, fn() { "Audio: \{source_mode_label(audio_source_mode.get())}" }, false, false, fn() {
-          cycle_audio_source()
-        })
-        build_chip_button(row, fn() { "Speech: \{caption_src_lang.get()}" }, false, false, fn() {
-          cycle_caption_src_lang()
-        })
-        build_chip_button(
-          row,
-          fn() {
-            let t = caption_tgt_lang.get()
-            if t == "" { "Translate: Off" } else { "Translate → \{t}" }
-          },
-          false,
-          false,
-          fn() { cycle_caption_tgt_lang() },
-        )
-      })
-
-      let _ = card.box(fn(row2) {
-        let _ = row2.row(view::Live::Is(true)).gap(view::Live::Is(8.0))
-        build_chip_button(row2, fn() { if pill_visible.get() { "Hide Floating Pill" } else { "Show Floating Pill" } }, false, false, fn() {
-          toggle_pill_window()
-        })
-        build_chip_button(row2, fn() { if caption_visible.get() { "Hide Live Captions" } else { "Show Live Captions" } }, false, false, fn() {
-          toggle_caption_window()
-        })
-        build_chip_button(row2, fn() { if app_dark.get() { "Appearance: Dark" } else { "Appearance: Light" } }, false, false, fn() {
-          toggle_theme()
-        })
-      })
-
-      let _ = card.box(fn(diag) {
-        let _ = diag
-        .padding(view::Live::Is((10.0, 8.0, 10.0, 8.0)))
-        .radius(view::Live::Is(8.0))
-        .ground(view::Live::By(fn() { lg::surface().card_secondary }))
-        .words(
-          view::Live::By(fn() {
-            "Runtime: \{platform_os.get()} (\{platform_arch.get()}) · Backend: \{audio_backend.get()} · Rate: \{audio_rate.get()} Hz"
-          }),
-          look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 500, line: 16.0, wrap: true },
-        )
-        .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
-      })
+    let _ = row.box(fn(right) {
+      let _ = right.row(view::Live::Is(true)).gap(view::Live::Is(8.0)).shrink(view::Live::Is(0.0)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+      trailing(right)
     })
   })
 }
 
-fn build_recording_detail_pane(parent : view::View) -> Unit {
-  let _ = parent.box(fn(col) {
-    let _ = col.gap(view::Live::Is(12.0))
+fn build_account_settings_pane(parent : view::View) -> Unit {
+  let _ = parent.box(fn(pane) {
+    let _ = pane.fill().ground(view::Live::By(fn() { lg::surface().canvas }))
 
-    let _ = col.box(fn(hdr) {
+    let _ = pane.box(fn(hdr) {
       let _ = hdr
       .row(view::Live::Is(true))
-      .gap(view::Live::Is(10.0))
+      .shrink(view::Live::Is(0.0))
+      .padding(view::Live::Is((28.0, 18.0, 28.0, 14.0)))
+      .gap(view::Live::Is(12.0))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
 
       let _ = hdr.box(fn(tcol) {
         let _ = tcol.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).gap(view::Live::Is(2.0))
         let _ = tcol.box(fn(t) {
           let _ = t
+          .words(
+            view::Live::Is("Account & Settings"),
+            look=view::WordsLook::{ ..view::words_plain, size: 22.0, weight: 600, line: 28.0, wrap: false },
+          )
+          .ink(view::Live::By(fn() { lg::surface().ink }))
+        })
+        let _ = tcol.box(fn(sub) {
+          let _ = sub
+          .words(
+            view::Live::Is("Recappi Cloud sync, audio capture, live captions, and appearance"),
+            look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 400, line: 16.0, wrap: false },
+          )
+          .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
+        })
+      })
+
+      build_ghost_action(hdr, fn() { "Back to Library" }, false, false, fn() { active_tab.set(0) })
+    })
+
+    build_hairline(pane)
+
+    let _ = ui::scroll_box(pane, fn(sc) {
+      let _ = sc
+      .padding(view::Live::Is((28.0, 20.0, 28.0, 28.0)))
+      .gap(view::Live::Is(10.0))
+
+      build_form_section_title(sc, "ACCOUNT")
+
+      let _ = sc.box(fn(group) {
+        let _ = group
+        .radius(view::Live::Is(12.0))
+        .ground(view::Live::By(fn() { lg::surface().card }))
+        .edge(view::Live::By(fn() { (lg::hairline_w, lg::surface().separator) }))
+
+        build_form_row(
+          group,
+          "Recappi Cloud",
+          "Device sign-in via recordmeet.ing · stored in Keychain / DPAPI",
+          false,
+          fn(right) {
+            right.show(
+              fn() {
+                let _ = account_ver.get()
+                account_ref.v.signed_in
+              },
+              fn(s) {
+                let _ = s.row(view::Live::Is(true)).gap(view::Live::Is(8.0))
+                build_outline_btn(s, fn() { "Sync" }, false, false, fn() { cloud_refresh_library() })
+                build_outline_btn(s, fn() { "Sign Out" }, false, true, fn() { auth_sign_out() })
+              },
+            )
+            right.show(
+              fn() {
+                let _ = account_ver.get()
+                !account_ref.v.signed_in
+              },
+              fn(s) {
+                build_outline_btn(s, fn() { "Sign In" }, true, false, fn() { auth_start_device_login() })
+              },
+            )
+          },
+        )
+
+        group.show(
+          fn() {
+            let _ = device_login_ver.get()
+            device_login_ref.v.active
+          },
+          fn(dl_slot) {
+            build_hairline(dl_slot)
+            let _ = dl_slot.box(fn(row) {
+              let _ = row
+              .row(view::Live::Is(true))
+              .padding(view::Live::Is((16.0, 12.0, 16.0, 12.0)))
+              .gap(view::Live::Is(12.0))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              .ground(view::Live::By(fn() { accent_green_soft() }))
+
+              let _ = row.box(fn(left) {
+                let _ = left.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).gap(view::Live::Is(2.0))
+                let _ = left.box(fn(code) {
+                  let _ = code
+                  .words(
+                    view::Live::By(fn() {
+                      let _ = device_login_ver.get()
+                      "Verification Code: \{device_login_ref.v.user_code}"
+                    }),
+                    look=view::WordsLook::{ ..view::words_plain, size: 14.0, weight: 700, line: 19.0, wrap: false },
+                  )
+                  .ink(view::Live::By(fn() { accent_green() }))
+                })
+                let _ = left.box(fn(st) {
+                  let _ = st
+                  .words(
+                    view::Live::By(fn() {
+                      let _ = device_login_ver.get()
+                      device_login_ref.v.status_text
+                    }),
+                    look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 400, line: 16.0, wrap: true },
+                  )
+                  .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
+                })
+              })
+
+              build_outline_btn(row, fn() { "Open Browser" }, false, false, fn() {
+                let u = device_login_ref.v.verify_url
+                if u != "" { rc_open_url_str(u) }
+              })
+            })
+          },
+        )
+
+        build_form_row(
+          group,
+          "Transcription Quota",
+          "Monthly cloud transcription minutes",
+          true,
+          fn(right) {
+            let _ = right.box(fn(q) {
+              let _ = q.width(view::Live::Is(Some(180.0))).gap(view::Live::Is(5.0))
+              let _ = q.box(fn(top) {
+                let _ = top.row(view::Live::Is(true))
+                let _ = top.box(fn(u) {
+                  let _ = u
+                  .grow(view::Live::Is(1.0))
+                  .words(
+                    view::Live::By(fn() {
+                      let _ = billing_ver.get()
+                      let b = billing_ref.v
+                      "\{b.used_minutes.to_int()} / \{b.limit_minutes.to_int()} min"
+                    }),
+                    look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 500, line: 15.0, wrap: false },
+                  )
+                  .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
+                })
+                let _ = top.box(fn(p) {
+                  let _ = p
+                  .words(
+                    view::Live::By(fn() {
+                      let _ = billing_ver.get()
+                      billing_ref.v.plan_name
+                    }),
+                    look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 600, line: 15.0, wrap: false },
+                  )
+                  .ink(view::Live::By(fn() { accent_green() }))
+                })
+              })
+              let _ = lg::liquid_progress_bar_node(
+                q,
+                fn() {
+                  let _ = billing_ver.get()
+                  let b = billing_ref.v
+                  if b.unlimited || b.limit_minutes <= 0.0 {
+                    Some(0.15)
+                  } else {
+                    let r = b.used_minutes / b.limit_minutes
+                    Some(if r > 1.0 { 1.0 } else if r < 0.02 { 0.02 } else { r })
+                  }
+                },
+                tint=0x34D399FFL,
+                height=5.0,
+              )
+            })
+          },
+        )
+      })
+
+      let _ = sc.box(fn(sp) { let _ = sp.height(view::Live::Is(Some(6.0))) })
+      build_form_section_title(sc, "RECORDING & LIVE CAPTIONS")
+
+      let _ = sc.box(fn(group) {
+        let _ = group
+        .radius(view::Live::Is(12.0))
+        .ground(view::Live::By(fn() { lg::surface().card }))
+        .edge(view::Live::By(fn() { (lg::hairline_w, lg::surface().separator) }))
+
+        build_form_row(
+          group,
+          "Audio source",
+          "Captured as 48 kHz mono PCM WAV and streamed at 24 kHz for live captions",
+          false,
+          fn(right) {
+            build_outline_btn(right, fn() { source_mode_label(audio_source_mode.get()) }, false, false, fn() {
+              cycle_audio_source()
+            })
+          },
+        )
+
+        build_form_row(
+          group,
+          "Speech language",
+          "Primary language spoken in meetings",
+          true,
+          fn(right) {
+            build_outline_btn(right, fn() { lang_display_label(caption_src_lang.get()) }, false, false, fn() {
+              cycle_caption_src_lang()
+            })
+          },
+        )
+
+        build_form_row(
+          group,
+          "Live translation",
+          "Real-time secondary language shown in the caption overlay",
+          true,
+          fn(right) {
+            build_outline_btn(right, fn() { lang_display_label(caption_tgt_lang.get()) }, false, false, fn() {
+              cycle_caption_tgt_lang()
+            })
+          },
+        )
+
+        build_form_row(
+          group,
+          "Floating overlays",
+          "Non-activating windows excluded from screen sharing",
+          true,
+          fn(right) {
+            build_outline_btn(right, fn() { if pill_visible.get() { "Hide Pill" } else { "Show Pill" } }, false, false, fn() {
+              toggle_pill_window()
+            })
+            build_outline_btn(right, fn() { if caption_visible.get() { "Hide Captions" } else { "Show Captions" } }, false, false, fn() {
+              toggle_caption_window()
+            })
+          },
+        )
+      })
+
+      let _ = sc.box(fn(sp) { let _ = sp.height(view::Live::Is(Some(6.0))) })
+      build_form_section_title(sc, "APPEARANCE & RUNTIME")
+
+      let _ = sc.box(fn(group) {
+        let _ = group
+        .radius(view::Live::Is(12.0))
+        .ground(view::Live::By(fn() { lg::surface().card }))
+        .edge(view::Live::By(fn() { (lg::hairline_w, lg::surface().separator) }))
+
+        build_form_row(
+          group,
+          "Appearance",
+          "Choose Dark or Light Liquid Glass palette",
+          false,
+          fn(right) {
+            let _ = lg::liquid_segmented_node(
+              right,
+              fn() { ["Dark", "Light"] },
+              fn() { if app_dark.get() { 0 } else { 1 } },
+              fn(idx) {
+                let want_dark = idx == 0
+                if want_dark != app_dark.untracked() { toggle_theme() }
+              },
+              width=148.0,
+              height=28.0,
+            )
+          },
+        )
+
+        build_form_row(
+          group,
+          "Native engine",
+          "Shared Pion + Invar runtime on this station",
+          true,
+          fn(right) {
+            let _ = right.box(fn(lbl) {
+              let _ = lbl
+              .words(
+                view::Live::By(fn() { "\{platform_os.get()} (\{platform_arch.get()}) · \{audio_backend.get()}" }),
+                look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 400, line: 16.0, wrap: false },
+              )
+              .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
+            })
+          },
+        )
+      })
+    })
+  })
+}
+
+fn build_recording_detail_pane(parent : view::View) -> Unit {
+  let _ = parent.box(fn(pane) {
+    let _ = pane.fill().ground(view::Live::By(fn() { lg::surface().canvas }))
+
+    let _ = pane.box(fn(hdr_wrap) {
+      let _ = hdr_wrap
+      .shrink(view::Live::Is(0.0))
+      .padding(view::Live::Is((28.0, 18.0, 28.0, 12.0)))
+      .gap(view::Live::Is(12.0))
+
+      let _ = hdr_wrap.box(fn(title_row) {
+        let _ = title_row
+        .row(view::Live::Is(true))
+        .gap(view::Live::Is(12.0))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
+        build_source_badge(title_row, false, 32.0)
+
+        let _ = title_row.box(fn(t) {
+          let _ = t
+          .grow(view::Live::Is(1.0))
+          .basis(view::Live::Is(Some(0.0)))
           .clip()
           .words(
             view::Live::By(fn() {
@@ -946,103 +1391,142 @@ fn build_recording_detail_pane(parent : view::View) -> Unit {
                 None => "Select a Recording"
               }
             }),
-            look=view::WordsLook::{ ..view::words_plain, size: 17.5, weight: 700, line: 23.0, wrap: false },
+            look=view::WordsLook::{ ..view::words_plain, size: 21.0, weight: 600, line: 27.0, wrap: false },
           )
           .ink(view::Live::By(fn() { lg::surface().ink }))
         })
-        let _ = tcol.box(fn(sub) {
-          let _ = sub
+
+        let _ = title_row.box(fn(acts) {
+          let _ = acts.row(view::Live::Is(true)).gap(view::Live::Is(4.0)).shrink(view::Live::Is(0.0))
+          acts.show(
+            fn() {
+              let _ = recordings_ver.get()
+              let _ = selected_id.get()
+              match selected_recording() {
+                Some(r) => r.is_local && r.cloud_id == ""
+                None => false
+              }
+            },
+            fn(slot) {
+              build_ghost_action(slot, fn() { "Upload" }, true, false, fn() {
+                match selected_recording() {
+                  Some(r) => cloud_upload_local_recording(r.local_id)
+                  None => ()
+                }
+              })
+            },
+          )
+          build_ghost_action(acts, fn() { "Copy" }, false, false, fn() {
+            let d = detail_ref.v
+            if d.tldr != "" { rc_copy_text_str(d.tldr) }
+          })
+          build_ghost_action(acts, fn() { "Summarize" }, false, false, fn() {
+            match selected_recording() {
+              Some(r) => if r.cloud_id != "" { cloud_trigger_summarize(r.cloud_id) }
+              None => ()
+            }
+          })
+          build_ghost_action(acts, fn() { "Delete" }, false, true, fn() {
+            match selected_recording() {
+              Some(r) => cloud_delete_recording(r)
+              None => ()
+            }
+          })
+        })
+      })
+
+      let _ = hdr_wrap.box(fn(nav_row) {
+        let _ = nav_row
+        .row(view::Live::Is(true))
+        .gap(view::Live::Is(12.0))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
+        let _ = lg::liquid_segmented_node(
+          nav_row,
+          fn() { ["Summary", "Transcript", "Ask AI"] },
+          fn() {
+            let t = active_tab.get()
+            if t >= 0 && t <= 2 { t } else { 0 }
+          },
+          fn(idx) { active_tab.set(idx) },
+          width=276.0,
+          height=28.0,
+        )
+
+        let _ = nav_row.box(fn(sp) { let _ = sp.grow(view::Live::Is(1.0)) })
+
+        let _ = nav_row.box(fn(meta_date) {
+          let _ = meta_date
           .words(
             view::Live::By(fn() {
               let _ = recordings_ver.get()
               let _ = selected_id.get()
               match selected_recording() {
-                Some(r) => "\{status_display_label(r.status)} · \{format_duration_ms(r.duration_ms)} · \{r.created_label}"
-                None => "Start a recording or sign in to Recappi Cloud"
+                Some(r) => "\{r.created_label} · \{format_duration_ms(r.duration_ms)}"
+                None => ""
               }
             }),
-            look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 500, line: 15.0, wrap: false },
+            look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 400, line: 15.0, wrap: false },
           )
-          .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
+          .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
+        })
+
+        let _ = nav_row.box(fn(pill) {
+          let _ = pill
+          .height(view::Live::Is(Some(20.0)))
+          .padding(view::Live::Is((8.0, 0.0, 8.0, 0.0)))
+          .radius(view::Live::Is(10.0))
+          .shrink(view::Live::Is(0.0))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .ground(view::Live::By(fn() { accent_green_soft() }))
+
+          let _ = pill.box(fn(lbl) {
+            let _ = lbl
+            .words(
+              view::Live::By(fn() {
+                let _ = recordings_ver.get()
+                let _ = selected_id.get()
+                match selected_recording() {
+                  Some(r) => status_display_label(r.status)
+                  None => "Ready"
+                }
+              }),
+              look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 600, line: 14.0, wrap: false },
+            )
+            .ink(view::Live::By(fn() { accent_green() }))
+          })
         })
       })
 
-      let _ = hdr.box(fn(acts) {
-        let _ = acts.row(view::Live::Is(true)).gap(view::Live::Is(6.0))
-        acts.show(
-          fn() {
-            let _ = recordings_ver.get()
-            let _ = selected_id.get()
-            match selected_recording() {
-              Some(r) => r.is_local && r.cloud_id == ""
-              None => false
-            }
-          },
-          fn(slot) {
-            build_chip_button(slot, fn() { "Upload" }, true, false, fn() {
-              match selected_recording() {
-                Some(r) => cloud_upload_local_recording(r.local_id)
-                None => ()
-              }
-            })
-          },
-        )
-        build_chip_button(acts, fn() { "Copy" }, false, false, fn() {
-          let d = detail_ref.v
-          if d.tldr != "" { rc_copy_text_str(d.tldr) }
-        })
-        build_chip_button(acts, fn() { "Summarize" }, false, false, fn() {
-          match selected_recording() {
-            Some(r) => if r.cloud_id != "" { cloud_trigger_summarize(r.cloud_id) }
-            None => ()
-          }
-        })
-        build_chip_button(acts, fn() { "Delete" }, false, true, fn() {
-          match selected_recording() {
-            Some(r) => cloud_delete_recording(r)
-            None => ()
-          }
-        })
-      })
-    })
-
-    col.show(
-      fn() { library_banner.get() != "" },
-      fn(b) {
-        let _ = b
-        .padding(view::Live::Is((10.0, 7.0, 10.0, 7.0)))
-        .radius(view::Live::Is(8.0))
-        .ground(view::Live::By(fn() { accent_green_soft() }))
-        .words(
-          view::Live::By(fn() { library_banner.get() }),
-          look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: true },
-        )
-        .ink(view::Live::By(fn() { accent_green() }))
-      },
-    )
-
-    build_playback_card(col)
-
-    let _ = col.box(fn(seg_row) {
-      let _ = seg_row
-      .row(view::Live::Is(true))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      let _ = lg::liquid_segmented_node(
-        seg_row,
-        fn() { ["Summary", "Transcript", "Ask AI"] },
-        fn() {
-          let t = active_tab.get()
-          if t >= 0 && t <= 2 { t } else { 0 }
+      hdr_wrap.show(
+        fn() { library_banner.get() != "" },
+        fn(b) {
+          let _ = b
+          .padding(view::Live::Is((10.0, 6.0, 10.0, 6.0)))
+          .radius(view::Live::Is(8.0))
+          .ground(view::Live::By(fn() { accent_green_soft() }))
+          .words(
+            view::Live::By(fn() { library_banner.get() }),
+            look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: true },
+          )
+          .ink(view::Live::By(fn() { accent_green() }))
         },
-        fn(idx) { active_tab.set(idx) },
-        width=312.0,
-        height=32.0,
       )
     })
 
-    col.show(fn() { active_tab.get() == 0 }, fn(slot) { build_summary_tab(slot) })
-    col.show(fn() { active_tab.get() == 1 }, fn(slot) { build_transcript_tab(slot) })
-    col.show(fn() { active_tab.get() == 2 }, fn(slot) { build_ask_tab(slot) })
+    build_hairline(pane)
+
+    let _ = pane.box(fn(scroll_wrap) {
+      let _ = scroll_wrap.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0)))
+      let _ = ui::scroll_box(scroll_wrap, fn(body) {
+        let _ = body.padding(view::Live::Is((28.0, 20.0, 28.0, 24.0)))
+        body.show(fn() { active_tab.get() == 0 }, fn(slot) { build_summary_tab(slot) })
+        body.show(fn() { active_tab.get() == 1 }, fn(slot) { build_transcript_tab(slot) })
+        body.show(fn() { active_tab.get() == 2 }, fn(slot) { build_ask_tab(slot) })
+      })
+    })
+
+    build_floating_playback_bar(pane)
   })
 }
 
@@ -1052,13 +1536,17 @@ pub fn build_library(root : view::View) -> Unit {
     root,
     fn(sb) { build_library_sidebar(sb) },
     fn(main_pane) {
-      let _ = lg::page_shell_node(main_pane, fn(page) {
-        let _ = page.gap(view::Live::Is(14.0))
-        page.show(fn() { active_tab.get() == 3 }, fn(slot) { build_account_settings_view(slot) })
-        page.show(fn() { active_tab.get() != 3 }, fn(slot) { build_recording_detail_pane(slot) })
+      let _ = main_pane.fill()
+      main_pane.show(fn() { active_tab.get() == 3 }, fn(slot) {
+        let _ = slot.fill()
+        build_account_settings_pane(slot)
+      })
+      main_pane.show(fn() { active_tab.get() != 3 }, fn(slot) {
+        let _ = slot.fill()
+        build_recording_detail_pane(slot)
       })
     },
-    sidebar_width=264.0,
+    sidebar_width=238.0,
     breakpoint=680.0,
   )
 }

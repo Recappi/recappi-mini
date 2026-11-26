@@ -522,7 +522,7 @@ pub fn main(_world : World) -> Int {
         rc_println("snap-live-1: summary=\{s0} pill=\{s1} caption=\{s2}")
         active_tab.set(2)
         rc_invalidate(0)
-      } else if snap_step.v == 20 {
+      } else if snap_step.v == 45 {
         let s3 = rc_snap_window_path(0, "\{snap_live_dir}/win-library-ask.png")
         rc_println("snap-live-2: ask=\{s3}")
         rc_quit()
