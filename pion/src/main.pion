@@ -1,0 +1,388 @@
+import "host"
+import "hostapi"
+import "json"
+import "lg"
+import "signals"
+import "ui"
+import "view"
+
+fn sync_tray_menu() -> Unit {
+  let pill_lbl = if pill_visible.untracked() { "Hide Recording Pill" } else { "Show Recording Pill" }
+  let cap_lbl = if caption_visible.untracked() { "Hide Live Captions" } else { "Show Live Captions" }
+  let rec_lbl = if is_recording.untracked() { "Stop Recording" } else { "Start Recording" }
+  let src_lbl = "Audio: \{source_mode_label(audio_source_mode.untracked())}"
+  let spec = "toggle-rec\t\{rec_lbl}\n" +
+    "-\n" +
+    "toggle-pill\t\{pill_lbl}\n" +
+    "toggle-caption\t\{cap_lbl}\n" +
+    "show-main\tOpen Recappi Window\n" +
+    "-\n" +
+    "cycle-source\t\{src_lbl}\n" +
+    "toggle-theme\tToggle Dark / Light\n" +
+    "-\n" +
+    "quit\tQuit Recappi\n"
+  rc_set_menu_text(spec)
+}
+
+fn place_pill() -> Unit {
+  if pill_wid.v <= 0 { return }
+  let h = if is_recording.untracked() { pill_win_h_rec.to_int() } else { pill_win_h_idle.to_int() }
+  rc_place_preset(pill_wid.v, 0, pill_win_w.to_int(), h, 1)
+  rc_invalidate(pill_wid.v)
+}
+
+fn show_pill_window() -> Unit {
+  if pill_wid.v <= 0 {
+    rc_next_win_clear()
+    let wid = ui::window_open_here("pill")
+    if wid <= 0 { return }
+    pill_wid.v = wid
+    let _ = rc_setup_floating(wid, 1, 1)
+  }
+  pill_visible.set(true)
+  place_pill()
+  sync_tray_menu()
+}
+
+fn hide_pill_window() -> Unit {
+  if pill_wid.v > 0 {
+    rc_hide_window(pill_wid.v)
+  }
+  pill_visible.set(false)
+  sync_tray_menu()
+}
+
+fn toggle_pill_window() -> Unit {
+  if pill_visible.untracked() {
+    hide_pill_window()
+  } else {
+    show_pill_window()
+  }
+}
+
+fn place_caption() -> Unit {
+  if caption_wid.v <= 0 { return }
+  let w = if caption_compact.untracked() { caption_compact_w.to_int() } else { caption_expanded_w.to_int() }
+  let h = if caption_compact.untracked() { caption_compact_h.to_int() } else { caption_expanded_h.to_int() }
+  rc_place_preset(caption_wid.v, 1, w, h, 1)
+  rc_invalidate(caption_wid.v)
+}
+
+fn show_caption_window() -> Unit {
+  if caption_wid.v <= 0 {
+    rc_next_win_clear()
+    let wid = ui::window_open_here("caption")
+    if wid <= 0 { return }
+    caption_wid.v = wid
+    let _ = rc_setup_floating(wid, 1, 1)
+  }
+  caption_visible.set(true)
+  place_caption()
+  sync_tray_menu()
+}
+
+fn hide_caption_window() -> Unit {
+  if caption_wid.v > 0 {
+    rc_hide_window(caption_wid.v)
+  }
+  caption_visible.set(false)
+  sync_tray_menu()
+}
+
+fn toggle_caption_window() -> Unit {
+  if caption_visible.untracked() {
+    hide_caption_window()
+  } else {
+    show_caption_window()
+  }
+}
+
+fn toggle_caption_compact() -> Unit {
+  caption_compact.set(!caption_compact.untracked())
+  place_caption()
+}
+
+fn focus_main_window() -> Unit {
+  let _ = ui::window_front_here(0)
+}
+
+fn start_recording() -> Unit {
+  if is_recording.untracked() { return }
+  audio_error.set("")
+  audio_packets.set(0)
+  elapsed_secs.set(0)
+  recording_started_ms.v = rc_now_ms()
+  is_recording.set(true)
+  rc_set_tray_recording(1)
+  let ok = rc_audio_start(audio_source_mode.untracked())
+  if ok == 0 {
+    is_recording.set(false)
+    rc_set_tray_recording(0)
+  }
+  if pill_visible.untracked() { place_pill() }
+  invalidate_floating()
+  sync_tray_menu()
+}
+
+fn stop_recording() -> Unit {
+  if !is_recording.untracked() { return }
+  rc_audio_stop()
+  is_recording.set(false)
+  rc_set_tray_recording(0)
+  audio_rms.set(0.0)
+  if pill_visible.untracked() { place_pill() }
+  invalidate_floating()
+  sync_tray_menu()
+}
+
+fn handle_native_message(payload : String) -> Unit {
+  let o = match json_of(payload) {
+    Some(json::Json::Object(o)) => o
+    _ => return
+  }
+  match jstr(o, "do", "") {
+    "menu" =>
+      match jstr(o, "item", "") {
+        "toggle-pill" => toggle_pill_window()
+        "toggle-caption" => toggle_caption_window()
+        "toggle-rec" => if is_recording.untracked() { stop_recording() } else { start_recording() }
+        "show-main" => focus_main_window()
+        "cycle-source" => cycle_audio_source()
+        "toggle-theme" => toggle_theme()
+        "quit" => rc_quit()
+        _ => ()
+      }
+    "close" => {
+      let wid = jnum(o, "wid", -1.0).to_int()
+      if wid == pill_wid.v {
+        hide_pill_window()
+      } else if wid == caption_wid.v {
+        hide_caption_window()
+      }
+    }
+    "audio_status" => {
+      let active = jbool(o, "active", false)
+      let backend = jstr(o, "backend", "Idle")
+      let err = jstr(o, "error", "")
+      audio_backend.set(backend)
+      audio_error.set(err)
+      if !active && err != "" {
+        is_recording.set(false)
+        rc_set_tray_recording(0)
+        if pill_visible.untracked() { place_pill() }
+      }
+      invalidate_floating()
+    }
+    "audio" => {
+      audio_rms.set(jnum(o, "rms", 0.0))
+      audio_peak.set(jnum(o, "peak", 0.0))
+      audio_packets.set(jnum(o, "packets", 0.0).to_int())
+      audio_rate.set(jnum(o, "rate", 48000.0).to_int())
+      audio_backend.set(jstr(o, "backend", audio_backend.untracked()))
+      if is_recording.untracked() {
+        let dt = ((rc_now_ms() - recording_started_ms.v) / 1000.0).to_int()
+        if dt != elapsed_secs.untracked() {
+          elapsed_secs.set(dt)
+        }
+      }
+      match o.get("bands") {
+        Some(json::Json::Array(arr)) => {
+          let bars : Array[Double] = []
+          let mut i = 0
+          while i < 16 {
+            let v = if i < arr.length() {
+              match arr[i] {
+                json::Json::Float(x) => x
+                json::Json::Int(x) => x.to_double()
+                _ => 0.08
+              }
+            } else {
+              0.08
+            }
+            bars.push(v)
+            i += 1
+          }
+          waveform_bars.v = bars
+          waveform_ver.set(waveform_ver.untracked() + 1)
+        }
+        _ => ()
+      }
+      invalidate_floating()
+    }
+    _ => ()
+  }
+}
+
+fn load_platform_info() -> Unit {
+  match json_of(rc_platform_info_text()) {
+    Some(json::Json::Object(o)) => {
+      platform_os.set(jstr(o, "os", "Desktop"))
+      platform_arch.set(jstr(o, "arch", "native"))
+      audio_backend.set(jstr(o, "audioBackend", "Ready"))
+    }
+    _ => ()
+  }
+}
+
+fn run_gpu_shots(out_dir : String, prefix : String) -> Unit {
+  let save_png = fn(name : String, res : Option[Bytes]) -> Unit {
+    let ok = match res {
+      Some(b) => rc_write_file_bytes("\{out_dir}/\{prefix}-\{name}.png", b)
+      None => false
+    }
+    rc_println("shot \{prefix}-\{name}: \{ok}")
+  }
+
+  lg::set_dark(Some(true))
+  app_dark.set(true)
+  is_recording.set(false)
+  ui::take_picture(
+    "pill-idle",
+    pill_win_w,
+    fn(root) {
+      ui::set_tree_theme(fn() { lg::ui_theme() })
+      let _ = root.height(view::Live::Is(Some(pill_win_h_idle))).ground(view::Live::Is(0x111317FFL))
+      build_pill_content(root)
+    },
+    fn(b) {
+      save_png("pill-idle", b)
+      is_recording.set(true)
+      elapsed_secs.set(42)
+      audio_rms.set(0.38)
+      audio_packets.set(128)
+      ui::take_picture(
+        "pill-rec",
+        pill_win_w,
+        fn(root) {
+          ui::set_tree_theme(fn() { lg::ui_theme() })
+          let _ = root.height(view::Live::Is(Some(pill_win_h_rec))).ground(view::Live::Is(0x111317FFL))
+          build_pill_content(root)
+        },
+        fn(b2) {
+          save_png("pill-rec", b2)
+          caption_compact.set(false)
+          ui::take_picture(
+            "caption",
+            caption_expanded_w,
+            fn(root) {
+              ui::set_tree_theme(fn() { lg::ui_theme() })
+              let _ = root.height(view::Live::Is(Some(caption_expanded_h))).ground(view::Live::Is(0x111317FFL))
+              build_caption_content(root)
+            },
+            fn(b3) {
+              save_png("caption", b3)
+              ui::take_picture(
+                "dashboard",
+                960.0,
+                fn(root) {
+                  ui::set_tree_theme(fn() { lg::ui_theme() })
+                  let _ = root.height(view::Live::Is(Some(620.0)))
+                  build_dashboard(root)
+                },
+                fn(b4) {
+                  save_png("dashboard", b4)
+                  rc_quit()
+                },
+                scale=2.0,
+              )
+            },
+            scale=2.0,
+          )
+        },
+        scale=2.0,
+      )
+    },
+    scale=2.0,
+  )
+}
+
+pub fn main(_world : World) -> Int {
+  host::install()
+  load_platform_info()
+  lg::set_dark(Some(true))
+
+  let args = rc_args_text().split("\n")
+  if args.length() > 0 && args[0] == "--smoke-audio" {
+    let mode = if args.length() > 1 && args[1] == "mic" { 2 } else if args.length() > 1 && args[1] == "sys" { 1 } else { 0 }
+    let pkts = rc_audio_smoke(mode, 1200)
+    return if pkts > 0 { 0 } else { 1 }
+  }
+
+  let snap_gpu_dir = if args.length() > 2 && args[0] == "--snap-gpu" { args[1] } else { "" }
+  let snap_gpu_prefix = if args.length() > 2 && args[0] == "--snap-gpu" { args[2] } else { "shot" }
+  let snap_live_dir = if args.length() > 1 && args[0] == "--snap-live" { args[1] } else { "" }
+
+  let tray = rc_start()
+  tray_ready.set(tray != 0)
+
+  ui::on_message_said("rc", fn(payload, _bytes) {
+    handle_native_message(payload)
+    true
+  })
+
+  ui::set_window_tree(fn(_wid, what) {
+    let build = if what == "pill" {
+      pill_window_tree
+    } else if what == "caption" {
+      caption_window_tree
+    } else {
+      build_dashboard
+    }
+    fn(root) {
+      ui::set_tree_theme(fn() { lg::ui_theme() })
+      build(root)
+    }
+  })
+
+  ui::when_window_closed(fn(wid) {
+    if wid == pill_wid.v {
+      pill_wid.v = 0
+      pill_visible.set(false)
+      sync_tray_menu()
+    } else if wid == caption_wid.v {
+      caption_wid.v = 0
+      caption_visible.set(false)
+      sync_tray_menu()
+    }
+  })
+
+  sync_tray_menu()
+  if snap_gpu_dir != "" {
+    hostapi::window_hold()
+  }
+  hostapi::window_setup(120.0, 100.0, 960.0, 620.0, false)
+
+  let booted : signals::Ref[Bool] = signals::ref_new(false)
+  let snap_step : signals::Ref[Int] = signals::ref_new(0)
+  let _ = ui::on_before_frame(fn() {
+    if !booted.v {
+      booted.v = true
+      if snap_gpu_dir != "" {
+        run_gpu_shots(snap_gpu_dir, snap_gpu_prefix)
+        return
+      }
+      if snap_live_dir != "" {
+        is_recording.set(true)
+        elapsed_secs.set(42)
+        audio_rms.set(0.38)
+        audio_packets.set(128)
+      }
+      show_pill_window()
+      show_caption_window()
+    } else if snap_live_dir != "" {
+      snap_step.v = snap_step.v + 1
+      if snap_step.v == 12 {
+        let s0 = rc_snap_window_path(0, "\{snap_live_dir}/win-dashboard.png")
+        let s1 = if pill_wid.v > 0 { rc_snap_window_path(pill_wid.v, "\{snap_live_dir}/win-pill.png") } else { false }
+        let s2 = if caption_wid.v > 0 { rc_snap_window_path(caption_wid.v, "\{snap_live_dir}/win-caption.png") } else { false }
+        rc_println("snap-live: main=\{s0} pill=\{s1} caption=\{s2}")
+        rc_quit()
+      } else {
+        invalidate_floating()
+      }
+    }
+  })
+
+  ui::run("Recappi Mini (Pion/Invar POC)", build_dashboard, theme=fn() { lg::ui_theme() })
+  0
+}

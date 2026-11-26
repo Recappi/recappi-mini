@@ -1,0 +1,193 @@
+import "lg"
+import "ui"
+import "view"
+
+let caption_expanded_w : Double = 560.0
+let caption_expanded_h : Double = 220.0
+let caption_compact_w : Double = 542.0
+let caption_compact_h : Double = 104.0
+
+fn build_caption_row(parent : view::View, line : CaptionLine, compact : Bool) -> Unit {
+  let _ = parent.box(fn(item) {
+    let _ = item
+    .padding(view::Live::Is((10.0, 7.0, 10.0, 7.0)))
+    .gap(view::Live::Is(3.0))
+    .radius(view::Live::Is(10.0))
+    .ground(view::Live::By(fn() {
+      if line.live {
+        accent_green_soft()
+      } else if lg::is_dark() {
+        0xFFFFFF0AL
+      } else {
+        0x00000008L
+      }
+    }))
+
+    let _ = item.box(fn(meta) {
+      let _ = meta
+      .row(view::Live::Is(true))
+      .gap(view::Live::Is(6.0))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
+      let _ = meta.box(fn(spk) {
+        let _ = spk
+        .words(
+          view::Live::Is(line.speaker),
+          look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 600, line: 14.0, wrap: false },
+        )
+        .ink(view::Live::By(fn() { if line.live { accent_green() } else { glass_ink_tertiary() } }))
+      })
+
+      let _ = meta.box(fn(ts) {
+        let _ = ts
+        .words(
+          view::Live::Is(line.time),
+          look=view::WordsLook::{ ..view::words_plain, size: 10.0, weight: 400, line: 14.0, wrap: false },
+        )
+        .ink(view::Live::By(fn() { glass_ink_tertiary() }))
+      })
+    })
+
+    let _ = item.box(fn(src) {
+      let _ = src
+      .words(
+        view::Live::Is(line.source),
+        look=view::WordsLook::{ ..view::words_plain, size: if compact { 12.5 } else { 13.0 }, weight: 500, line: 18.0, wrap: true },
+      )
+      .ink(view::Live::By(fn() { glass_ink_primary() }))
+    })
+
+    if !compact {
+      let _ = item.box(fn(tr) {
+        let _ = tr
+        .words(
+          view::Live::Is(line.translated),
+          look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 400, line: 17.0, wrap: true },
+        )
+        .ink(view::Live::By(fn() { glass_ink_secondary() }))
+      })
+    }
+  })
+}
+
+pub fn build_caption_content(root : view::View) -> Unit {
+  let _ = root.box(fn(outer) {
+    let _ = outer
+    .fill()
+    .padding(view::Live::Is((10.0, 10.0, 10.0, 10.0)))
+
+    let _ = lg::liquid_panel_shell_node(
+      outer,
+      radius=16.0,
+      fn(shell) {
+        let _ = shell
+        .fill()
+        .padding(view::Live::Is((12.0, 10.0, 12.0, 10.0)))
+        .gap(view::Live::Is(8.0))
+
+        let _ = shell.box(fn(hdr) {
+          let _ = hdr
+          .row(view::Live::Is(true))
+          .height(view::Live::Is(Some(24.0)))
+          .shrink(view::Live::Is(0.0))
+          .gap(view::Live::Is(8.0))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .on_drag(fn(ev) {
+            match ev {
+              view::DragEvent::Start(_, _, _) => {
+                if caption_wid.v > 0 { rc_move_window(caption_wid.v) }
+              }
+              _ => ()
+            }
+          })
+
+          let _ = hdr.box(fn(dot) {
+            let _ = dot
+            .width(view::Live::Is(Some(7.0)))
+            .height(view::Live::Is(Some(7.0)))
+            .radius(view::Live::Is(3.5))
+            .shrink(view::Live::Is(0.0))
+            .ground(view::Live::By(fn() {
+              if is_recording.get() { accent_green() } else { glass_ink_tertiary() }
+            }))
+          })
+
+          let _ = hdr.box(fn(title) {
+            let _ = title
+            .grow(view::Live::Is(1.0))
+            .words(
+              view::Live::By(fn() {
+                if is_recording.get() {
+                  "Live Captions · EN → 中文 · RMS \{format_pct(audio_rms.get())}"
+                } else {
+                  "Live Captions · Ready (Pion/Invar Floating Overlay)"
+                }
+              }),
+              look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 600, line: 16.0, wrap: false },
+            )
+            .ink(view::Live::By(fn() { glass_ink_secondary() }))
+          })
+
+          let _ = hdr.box(fn(mode_btn) {
+            let _ = mode_btn
+            .height(view::Live::Is(Some(22.0)))
+            .padding(view::Live::Is((8.0, 0.0, 8.0, 0.0)))
+            .radius(view::Live::Is(6.0))
+            .shrink(view::Live::Is(0.0))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .lies_along(view::Live::Is(view::Lies::Middle))
+            .presses(view::Live::Is(true))
+            .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+            .says(view::Live::Is(Some(view::said(view::Role::Button, label="Toggle Caption Size"))))
+            .ground(view::Live::By(fn() {
+              if lg::is_dark() { 0xFFFFFF14L } else { 0x0000000CL }
+            }))
+            .on_press(fn() { toggle_caption_compact() })
+            let _ = mode_btn.box(fn(lbl) {
+              let _ = lbl
+              .words(
+                view::Live::By(fn() { if caption_compact.get() { "Expand" } else { "Compact" } }),
+                look=view::WordsLook::{ ..view::words_plain, size: 10.5, weight: 500, line: 14.0, wrap: false },
+              )
+              .ink(view::Live::By(fn() { glass_ink_primary() }))
+            })
+          })
+
+          build_pill_icon_btn(hdr, lg::IconKind::Close, "Close Captions", fn() { false }, fn() {
+            hide_caption_window()
+          })
+        })
+
+        let _ = ui::scroll_box(shell, fn(body) {
+          let _ = body.gap(view::Live::Is(6.0))
+          body.show(
+            fn() { caption_compact.get() },
+            fn(c) {
+              let lines = caption_lines.v
+              if lines.length() > 0 {
+                build_caption_row(c, lines[lines.length() - 1], true)
+              }
+            },
+          )
+          body.show(
+            fn() { !caption_compact.get() },
+            fn(exp) {
+              let _ = exp.gap(view::Live::Is(6.0))
+              let lines = caption_lines.v
+              let mut i = 0
+              while i < lines.length() {
+                build_caption_row(exp, lines[i], false)
+                i += 1
+              }
+            },
+          )
+        })
+      },
+    )
+  })
+}
+
+fn caption_window_tree(root : view::View) -> Unit {
+  let _ = root.ground(view::Live::Is(0x00000000L))
+  build_caption_content(root)
+}

@@ -1,0 +1,69 @@
+[package]
+name = "recappi"
+version = "0.1.0"
+license = "MIT"
+
+[dependencies]
+dmath = { path = "deps/invar/packages/dmath" }
+host = { path = "deps/invar/packages/host" }
+hostapi = { path = "deps/invar/packages/hostapi" }
+icons = { path = "deps/invar/packages/icons" }
+lg = { path = "deps/invar/packages/lg" }
+motion = { path = "deps/invar/packages/motion" }
+paint = { path = "deps/invar/packages/paint" }
+pixels = { path = "deps/invar/packages/pixels" }
+signals = { path = "deps/invar/packages/signals" }
+text = { path = "deps/invar/packages/text" }
+ui = { path = "deps/invar/packages/ui" }
+view = { path = "deps/invar/packages/view" }
+json = { path = "deps/pion-packages/packages/json" }
+
+[link.macos]
+c_sources = [
+  "native/rc_bridge.c",
+  "native/platform_mac.m",
+  "native/audio_mac.m",
+]
+cc_flags = ["-O2", "-fobjc-arc"]
+frameworks = [
+  "Cocoa",
+  "QuartzCore",
+  "CoreAudio",
+  "AudioToolbox",
+  "AVFoundation",
+  "CoreMedia",
+  "ImageIO",
+]
+
+[link.windows]
+c_sources = [
+  "native/rc_bridge.c",
+  "native/platform_win.c",
+  "native/audio_win.cpp",
+]
+cc_flags = ["-O2", "-D_CRT_SECURE_NO_WARNINGS"]
+libs = [
+  "user32",
+  "gdi32",
+  "dwmapi",
+  "shell32",
+  "ole32",
+  "oleaut32",
+  "advapi32",
+  "comctl32",
+  "shcore",
+  "winmm",
+  "mmdevapi",
+  "avrt",
+  "d3d11",
+  "dxgi",
+  "windowscodecs",
+  "runtimeobject",
+  "delayimp",
+]
+flags = [
+  "-mwindows",
+  "-Wl,/DELAYLOAD:d3dcompiler_47.dll",
+  "-Wl,/DELAYLOAD:urlmon.dll",
+  "-Wl,/DELAYLOAD:iphlpapi.dll",
+]

@@ -1,0 +1,269 @@
+import "lg"
+import "ui"
+import "view"
+
+fn build_metric_tile(parent : view::View, title : String, value : () -> String, accent : Bool) -> Unit {
+  let _ = parent.box(fn(card) {
+    let _ = card
+    .grow(view::Live::Is(1.0))
+    .basis(view::Live::Is(Some(0.0)))
+    .padding(view::Live::Is((12.0, 10.0, 12.0, 10.0)))
+    .gap(view::Live::Is(4.0))
+    .radius(view::Live::Is(8.0))
+    .ground(view::Live::By(fn() { lg::surface().card_secondary }))
+    .edge(view::Live::By(fn() { (lg::hairline_w, lg::surface().separator) }))
+
+    let _ = card.box(fn(k) {
+      let _ = k
+      .words(
+        view::Live::Is(title),
+        look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 500, line: 15.0, wrap: false },
+      )
+      .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
+    })
+    let _ = card.box(fn(v) {
+      let _ = v
+      .words(
+        view::Live::By(value),
+        look=view::WordsLook::{ ..view::words_plain, size: 15.0, weight: 600, line: 20.0, wrap: false },
+      )
+      .ink(view::Live::By(fn() { if accent { accent_green() } else { lg::surface().ink } }))
+    })
+  })
+}
+
+fn build_sidebar_item(parent : view::View, idx : Int, title : String, sub : String) -> Unit {
+  let _ = parent.box(fn(row) {
+    let _ = row
+    .padding(view::Live::Is((10.0, 8.0, 10.0, 8.0)))
+    .gap(view::Live::Is(2.0))
+    .radius(view::Live::Is(10.0))
+    .presses(view::Live::Is(true))
+    .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+    .says(view::Live::Is(Some(view::said(view::Role::Button, label=title))))
+    .ground(view::Live::By(fn() {
+      if selected_recording_idx.get() == idx {
+        accent_green_soft()
+      } else if row.pointed() {
+        lg::surface().row_hover
+      } else {
+        0x00000000L
+      }
+    }))
+    .on_press(fn() { selected_recording_idx.set(idx) })
+
+    let _ = row.box(fn(t) {
+      let _ = t
+      .words(
+        view::Live::Is(title),
+        look=view::WordsLook::{ ..view::words_plain, size: 13.0, weight: 600, line: 18.0, wrap: false },
+      )
+      .ink(view::Live::By(fn() {
+        if selected_recording_idx.get() == idx { accent_green() } else { lg::surface().ink }
+      }))
+    })
+    let _ = row.box(fn(s) {
+      let _ = s
+      .words(
+        view::Live::Is(sub),
+        look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 400, line: 15.0, wrap: false },
+      )
+      .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
+    })
+  })
+}
+
+fn build_sidebar(parent : view::View) -> Unit {
+  let _ = parent.box(fn(sb) {
+    let _ = sb
+    .fill()
+    .padding(view::Live::Is((12.0, 14.0, 12.0, 14.0)))
+    .gap(view::Live::Is(12.0))
+    .ground(view::Live::By(fn() { lg::surface().sidebar }))
+
+    let _ = sb.box(fn(brand) {
+      let _ = brand
+      .row(view::Live::Is(true))
+      .gap(view::Live::Is(10.0))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .padding(view::Live::Is((4.0, 2.0, 4.0, 2.0)))
+
+      build_brand_tile(brand, fn() { () })
+
+      let _ = brand.box(fn(col) {
+        let _ = col.gap(view::Live::Is(1.0))
+        let _ = col.box(fn(t) {
+          let _ = t
+          .words(
+            view::Live::Is("Recappi Mini"),
+            look=view::WordsLook::{ ..view::words_plain, size: 14.0, weight: 700, line: 18.0, wrap: false },
+          )
+          .ink(view::Live::By(fn() { lg::surface().ink }))
+        })
+        let _ = col.box(fn(sub) {
+          let _ = sub
+          .words(
+            view::Live::Is("Pion + Invar Phase 0 POC"),
+            look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 500, line: 14.0, wrap: false },
+          )
+          .ink(view::Live::By(fn() { lg::surface().ink_tertiary }))
+        })
+      })
+    })
+
+    let _ = ui::scroll_box(sb, fn(list) {
+      let _ = list.gap(view::Live::Is(4.0))
+      build_sidebar_item(list, 0, "Pion / Invar Architecture Sync", "Today · 14:30 · 28 min")
+      build_sidebar_item(list, 1, "CoreAudio + WASAPI Parity", "Yesterday · 11:15 · 42 min")
+      build_sidebar_item(list, 2, "Liquid Glass Floating Pill", "Nov 24 · 16:00 · 19 min")
+    })
+  })
+}
+
+fn build_detail(parent : view::View) -> Unit {
+  let _ = lg::page_shell_node(
+    parent,
+    title=fn() { "Phase 0 Cross-Platform POC" },
+    subtitle=fn() { "\{platform_os.get()} (\{platform_arch.get()}) · Shared Pion/Invar UI" },
+    trailing=fn(tr) {
+      let _ = tr.row(view::Live::Is(true)).gap(view::Live::Is(8.0)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let _ = lg::liquid_button_node(
+        tr,
+        fn() { if app_dark.get() { "Light" } else { "Dark" } },
+        fn() { toggle_theme() },
+        height=30.0,
+      )
+      tr.show(
+        fn() { !is_recording.get() },
+        fn(w) {
+          let _ = lg::liquid_button_node(
+            w,
+            fn() { "Record" },
+            fn() { start_recording() },
+            prominent=true,
+            tint=accent_green(),
+            height=30.0,
+          )
+        },
+      )
+      tr.show(
+        fn() { is_recording.get() },
+        fn(w) {
+          let _ = lg::liquid_button_node(
+            w,
+            fn() { "Stop" },
+            fn() { stop_recording() },
+            prominent=true,
+            tint=destructive_red(),
+            height=30.0,
+          )
+        },
+      )
+    },
+    fn(body) {
+      let _ = body
+      .padding(view::Live::Is((20.0, 12.0, 20.0, 24.0)))
+      .gap(view::Live::Is(16.0))
+
+      let _ = lg::surface_card_node(body, radius=28.0, pad=12.0, gap=12.0, fn(card) {
+        let _ = card.box(fn(h) {
+          let _ = h
+          .words(
+            view::Live::Is("Floating Windows & System Tray"),
+            look=view::WordsLook::{ ..view::words_plain, size: 15.0, weight: 600, line: 20.0, wrap: false },
+          )
+          .ink(view::Live::By(fn() { lg::surface().ink }))
+        })
+        let _ = card.box(fn(desc) {
+          let _ = desc
+          .words(
+            view::Live::Is("Verify non-activating transparent Liquid Glass pill, topmost bilingual caption panel, and system tray controls from one shared Pion codebase."),
+            look=view::WordsLook::{ ..view::words_plain, size: 12.5, weight: 400, line: 18.0, wrap: true },
+          )
+          .ink(view::Live::By(fn() { lg::surface().ink_secondary }))
+        })
+        let _ = card.box(fn(actions) {
+          let _ = actions
+          .row(view::Live::Is(true))
+          .gap(view::Live::Is(8.0))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
+          let _ = lg::liquid_button_node(
+            actions,
+            fn() { if pill_visible.get() { "Hide Recording Pill" } else { "Show Recording Pill" } },
+            fn() { toggle_pill_window() },
+            height=32.0,
+          )
+          let _ = lg::liquid_button_node(
+            actions,
+            fn() { if caption_visible.get() { "Hide Live Captions" } else { "Show Live Captions" } },
+            fn() { toggle_caption_window() },
+            height=32.0,
+          )
+          let _ = lg::liquid_button_node(
+            actions,
+            fn() { "Source: \{source_mode_label(audio_source_mode.get())}" },
+            fn() { cycle_audio_source() },
+            height=32.0,
+          )
+        })
+      })
+
+      let _ = lg::surface_card_node(body, radius=28.0, pad=12.0, gap=12.0, fn(card) {
+        let _ = card.box(fn(h) {
+          let _ = h
+          .words(
+            view::Live::Is("Live Native Audio Capture Telemetry"),
+            look=view::WordsLook::{ ..view::words_plain, size: 15.0, weight: 600, line: 20.0, wrap: false },
+          )
+          .ink(view::Live::By(fn() { lg::surface().ink }))
+        })
+
+        let _ = card.box(fn(row1) {
+          let _ = row1.row(view::Live::Is(true)).gap(view::Live::Is(10.0))
+          build_metric_tile(row1, "Backend", fn() { audio_backend.get() }, true)
+          build_metric_tile(row1, "RMS Level", fn() { format_pct(audio_rms.get()) }, false)
+          build_metric_tile(row1, "Packets", fn() { "\{audio_packets.get()}" }, false)
+          build_metric_tile(row1, "Sample Rate", fn() { "\{audio_rate.get()} Hz" }, false)
+        })
+
+        let _ = card.box(fn(wf_wrap) {
+          let _ = wf_wrap
+          .padding(view::Live::Is((12.0, 10.0, 12.0, 10.0)))
+          .radius(view::Live::Is(8.0))
+          .ground(view::Live::By(fn() { lg::surface().card_secondary }))
+          .edge(view::Live::By(fn() { (lg::hairline_w, lg::surface().separator) }))
+          build_dot_waveform(wf_wrap)
+        })
+
+        card.show(
+          fn() { audio_error.get() != "" },
+          fn(err_box) {
+            let _ = err_box
+            .padding(view::Live::Is((10.0, 8.0, 10.0, 8.0)))
+            .radius(view::Live::Is(8.0))
+            .ground(view::Live::By(fn() { destructive_red_soft() }))
+            let _ = err_box.box(fn(t) {
+              let _ = t
+              .words(
+                view::Live::By(fn() { audio_error.get() }),
+                look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: true },
+              )
+              .ink(view::Live::By(fn() { destructive_red() }))
+            })
+          },
+        )
+      })
+    },
+  )
+}
+
+pub fn build_dashboard(root : view::View) -> Unit {
+  let _ = lg::split_shell_node(
+    root,
+    fn(sb) { build_sidebar(sb) },
+    fn(det) { build_detail(det) },
+    sidebar_width=248.0,
+    breakpoint=680.0,
+  )
+}

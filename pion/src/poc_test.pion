@@ -1,0 +1,66 @@
+import "lg"
+import "ui"
+
+test "dashboard passes apple ui audit in dark and light" {
+  lg::set_dark(Some(true))
+  app_dark.set(true)
+  let t_dark = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_dashboard(root)
+  }, width=960.0, height=620.0, dark=true)
+  lg::assert_apple_ui(t_dark, label="recappi-dashboard-dark")
+
+  lg::set_dark(Some(false))
+  app_dark.set(false)
+  let t_light = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_dashboard(root)
+  }, width=960.0, height=620.0, dark=false)
+  lg::assert_apple_ui(t_light, label="recappi-dashboard-light")
+}
+
+test "floating pill has zero nested glass in idle and recording" {
+  lg::set_dark(Some(true))
+  is_recording.set(false)
+  let t_idle = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_pill_content(root)
+  }, width=pill_win_w, height=pill_win_h_idle, dark=true)
+  lg::assert_no_nested_glass(t_idle, label="recappi-pill-idle", allow_large_overlay=true)
+
+  is_recording.set(true)
+  elapsed_secs.set(75)
+  let t_rec = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_pill_content(root)
+  }, width=pill_win_w, height=pill_win_h_rec, dark=true)
+  lg::assert_no_nested_glass(t_rec, label="recappi-pill-rec", allow_large_overlay=true)
+  is_recording.set(false)
+}
+
+test "live caption panel has zero nested glass and zero scroll faults" {
+  lg::set_dark(Some(true))
+  caption_compact.set(false)
+  let t_exp = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_caption_content(root)
+  }, width=caption_expanded_w, height=caption_expanded_h, dark=true)
+  lg::assert_no_nested_glass(t_exp, label="recappi-caption-expanded", allow_large_overlay=true)
+  t_exp.assert_scrollable(label="recappi-caption-expanded")
+
+  caption_compact.set(true)
+  let t_cmp = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_caption_content(root)
+  }, width=caption_compact_w, height=caption_compact_h, dark=true)
+  lg::assert_no_nested_glass(t_cmp, label="recappi-caption-compact", allow_large_overlay=true)
+}
+
+test "formatters and source cycling" {
+  debug_assert(format_mmss(0) == "00:00", "00:00")
+  debug_assert(format_mmss(65) == "01:05", "01:05")
+  debug_assert(format_pct(0.384) == "38%", "38%")
+  debug_assert(source_mode_label(0) == "System + Mic", "mode 0")
+  debug_assert(source_mode_label(1) == "System Audio", "mode 1")
+  debug_assert(source_mode_label(2) == "Microphone", "mode 2")
+}

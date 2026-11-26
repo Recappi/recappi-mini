@@ -1,0 +1,303 @@
+import "lg"
+import "ui"
+import "view"
+
+let pill_win_w : Double = 368.0
+let pill_win_h_idle : Double = 64.0
+let pill_win_h_rec : Double = 88.0
+
+fn build_dot_waveform(parent : view::View) -> Unit {
+  let _ = parent.box(fn(row) {
+    let _ = row
+    .row(view::Live::Is(true))
+    .grow(view::Live::Is(1.0))
+    .height(view::Live::Is(Some(26.0)))
+    .gap(view::Live::Is(3.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .padding(view::Live::Is((4.0, 0.0, 4.0, 0.0)))
+
+    let mut i = 0
+    while i < 16 {
+      let idx = i
+      let _ = row.box(fn(bar) {
+        let _ = bar
+        .width(view::Live::Is(Some(4.0)))
+        .height(view::Live::By(fn() {
+          let _ = waveform_ver.get()
+          let arr = waveform_bars.v
+          let v = if idx < arr.length() { arr[idx] } else { 0.1 }
+          let clamped = if v < 0.08 { 0.08 } else if v > 1.0 { 1.0 } else { v }
+          Some(4.0 + clamped * 18.0)
+        }))
+        .radius(view::Live::Is(2.0))
+        .shrink(view::Live::Is(0.0))
+        .ground(view::Live::By(fn() {
+          let _ = waveform_ver.get()
+          let arr = waveform_bars.v
+          let v = if idx < arr.length() { arr[idx] } else { 0.0 }
+          if v > 0.14 { accent_green() } else { waveform_unlit() }
+        }))
+      })
+      i += 1
+    }
+  })
+}
+
+fn build_brand_tile(parent : view::View, on_press : () -> Unit) -> Unit {
+  let _ = parent.box(fn(tile) {
+    let _ = tile
+    .width(view::Live::Is(Some(28.0)))
+    .height(view::Live::Is(Some(28.0)))
+    .shrink(view::Live::Is(0.0))
+    .radius(view::Live::Is(8.0))
+    .ground(view::Live::By(fn() { accent_green() }))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .presses(view::Live::Is(true))
+    .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+    .says(view::Live::Is(Some(view::said(view::Role::Button, label="Open Recappi"))))
+    .on_press(on_press)
+
+    let _ = tile.box(fn(dot) {
+      let _ = dot
+      .width(view::Live::Is(Some(10.0)))
+      .height(view::Live::Is(Some(10.0)))
+      .radius(view::Live::Is(5.0))
+      .ground(view::Live::Is(0xFFFFFFFFL))
+    })
+  })
+}
+
+fn build_pill_icon_btn(
+  parent : view::View,
+  kind : lg::IconKind,
+  label : String,
+  active : () -> Bool,
+  press : () -> Unit,
+) -> Unit {
+  let _ = parent.box(fn(btn) {
+    let _ = btn
+    .width(view::Live::Is(Some(26.0)))
+    .height(view::Live::Is(Some(26.0)))
+    .shrink(view::Live::Is(0.0))
+    .radius(view::Live::Is(7.0))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+    .presses(view::Live::Is(true))
+    .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+    .says(view::Live::Is(Some(view::said(view::Role::Button, label=label))))
+    .on_press(press)
+    .ground(view::Live::By(fn() {
+      if active() {
+        accent_green_soft()
+      } else if btn.pointed() {
+        if lg::is_dark() { 0xFFFFFF18L } else { 0x00000010L }
+      } else {
+        0x00000000L
+      }
+    }))
+    let _ = lg::icon_node(btn, kind, size=13.0, ink=fn() {
+      if active() { accent_green() } else { glass_ink_secondary() }
+    })
+  })
+}
+
+pub fn build_pill_content(root : view::View) -> Unit {
+  let _ = root.box(fn(outer) {
+    let _ = outer
+    .fill()
+    .padding(view::Live::Is((12.0, 10.0, 12.0, 10.0)))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .lies_along(view::Live::Is(view::Lies::Middle))
+
+    let _ = lg::liquid_panel_shell_node(
+      outer,
+      radius=14.0,
+      fn(shell) {
+        let _ = shell
+        .width(view::Live::Is(Some(344.0)))
+        .padding(view::Live::Is((8.0, 7.0, 8.0, 7.0)))
+        .gap(view::Live::Is(6.0))
+        .on_drag(fn(ev) {
+          match ev {
+            view::DragEvent::Start(_, _, _) => {
+              if pill_wid.v > 0 { rc_move_window(pill_wid.v) }
+            }
+            _ => ()
+          }
+        })
+
+        shell.show(
+          fn() { is_recording.get() },
+          fn(rec) {
+            let _ = rec.gap(view::Live::Is(6.0))
+
+            let _ = rec.box(fn(hdr) {
+              let _ = hdr
+              .row(view::Live::Is(true))
+              .gap(view::Live::Is(6.0))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              .padding(view::Live::Is((2.0, 0.0, 2.0, 0.0)))
+
+              let _ = hdr.box(fn(pulse) {
+                let _ = pulse
+                .width(view::Live::Is(Some(7.0)))
+                .height(view::Live::Is(Some(7.0)))
+                .radius(view::Live::Is(3.5))
+                .shrink(view::Live::Is(0.0))
+                .ground(view::Live::By(fn() { accent_green() }))
+              })
+
+              let _ = hdr.box(fn(tm) {
+                let _ = tm
+                .words(
+                  view::Live::By(fn() { format_mmss(elapsed_secs.get()) }),
+                  look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 600, line: 15.0, wrap: false },
+                )
+                .ink(view::Live::By(fn() { glass_ink_primary() }))
+              })
+
+              let _ = hdr.box(fn(sep) {
+                let _ = sep
+                .words(
+                  view::Live::Is("·"),
+                  look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 400, line: 15.0, wrap: false },
+                )
+                .ink(view::Live::By(fn() { glass_ink_tertiary() }))
+              })
+
+              let _ = hdr.box(fn(src) {
+                let _ = src
+                .grow(view::Live::Is(1.0))
+                .words(
+                  view::Live::By(fn() { audio_backend.get() }),
+                  look=view::WordsLook::{ ..view::words_plain, size: 11.0, weight: 500, line: 15.0, wrap: false },
+                )
+                .ink(view::Live::By(fn() { glass_ink_secondary() }))
+              })
+
+              build_pill_icon_btn(hdr, lg::IconKind::Sparkles, "Toggle Live Captions", fn() { caption_visible.get() }, fn() {
+                toggle_caption_window()
+              })
+              build_pill_icon_btn(hdr, lg::IconKind::Minus, "Hide Panel", fn() { false }, fn() {
+                hide_pill_window()
+              })
+            })
+
+            let _ = rec.box(fn(ctrl) {
+              let _ = ctrl
+              .row(view::Live::Is(true))
+              .gap(view::Live::Is(6.0))
+              .height(view::Live::Is(Some(28.0)))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
+              build_brand_tile(ctrl, fn() { focus_main_window() })
+              build_dot_waveform(ctrl)
+
+              let _ = ctrl.box(fn(stop) {
+                let _ = stop
+                .height(view::Live::Is(Some(28.0)))
+                .padding(view::Live::Is((12.0, 0.0, 12.0, 0.0)))
+                .radius(view::Live::Is(14.0))
+                .shrink(view::Live::Is(0.0))
+                .lines_up(view::Live::Is(Some(view::Along::Middle)))
+                .lies_along(view::Live::Is(view::Lies::Middle))
+                .presses(view::Live::Is(true))
+                .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+                .says(view::Live::Is(Some(view::said(view::Role::Button, label="Stop Recording"))))
+                .ground(view::Live::By(fn() { destructive_red() }))
+                .on_press(fn() { stop_recording() })
+                let _ = stop.box(fn(lbl) {
+                  let _ = lbl
+                  .words(
+                    view::Live::Is("Stop"),
+                    look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 600, line: 16.0, wrap: false },
+                  )
+                  .ink(view::Live::Is(0xFFFFFFFFL))
+                })
+              })
+            })
+          },
+        )
+        shell.show(
+          fn() { !is_recording.get() },
+          fn(idle) {
+            let _ = idle
+            .row(view::Live::Is(true))
+            .gap(view::Live::Is(6.0))
+            .height(view::Live::Is(Some(28.0)))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
+            build_brand_tile(idle, fn() { focus_main_window() })
+
+            let _ = idle.box(fn(src_pill) {
+              let _ = src_pill
+              .row(view::Live::Is(true))
+              .grow(view::Live::Is(1.0))
+              .height(view::Live::Is(Some(28.0)))
+              .padding(view::Live::Is((10.0, 0.0, 10.0, 0.0)))
+              .gap(view::Live::Is(6.0))
+              .radius(view::Live::Is(9.0))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              .presses(view::Live::Is(true))
+              .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+              .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=source_mode_label(audio_source_mode.get()))) }))
+              .ground(view::Live::By(fn() {
+                if lg::is_dark() { 0xFFFFFF14L } else { 0x0000000CL }
+              }))
+              .on_press(fn() { cycle_audio_source() })
+
+              let _ = lg::icon_node(src_pill, lg::IconKind::Volume, size=13.0, ink=fn() { glass_ink_secondary() })
+              let _ = src_pill.box(fn(t) {
+                let _ = t
+                .grow(view::Live::Is(1.0))
+                .words(
+                  view::Live::By(fn() { source_mode_label(audio_source_mode.get()) }),
+                  look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 500, line: 16.0, wrap: false },
+                )
+                .ink(view::Live::By(fn() { glass_ink_primary() }))
+              })
+              let _ = lg::icon_node(src_pill, lg::IconKind::ChevronDown, size=11.0, ink=fn() { glass_ink_tertiary() })
+            })
+
+            build_pill_icon_btn(idle, lg::IconKind::Sparkles, "Live Captions", fn() { caption_visible.get() }, fn() {
+              toggle_caption_window()
+            })
+            build_pill_icon_btn(idle, lg::IconKind::Close, "Hide Pill", fn() { false }, fn() {
+              hide_pill_window()
+            })
+
+            let _ = idle.box(fn(rec_btn) {
+              let _ = rec_btn
+              .height(view::Live::Is(Some(28.0)))
+              .padding(view::Live::Is((12.0, 0.0, 12.0, 0.0)))
+              .radius(view::Live::Is(14.0))
+              .shrink(view::Live::Is(0.0))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              .lies_along(view::Live::Is(view::Lies::Middle))
+              .presses(view::Live::Is(true))
+              .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+              .says(view::Live::Is(Some(view::said(view::Role::Button, label="Record"))))
+              .ground(view::Live::By(fn() { accent_green() }))
+              .on_press(fn() { start_recording() })
+              let _ = rec_btn.box(fn(lbl) {
+                let _ = lbl
+                .words(
+                  view::Live::Is("Record"),
+                  look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 600, line: 16.0, wrap: false },
+                )
+                .ink(view::Live::Is(0xFFFFFFFFL))
+              })
+            })
+          },
+        )
+      },
+    )
+  })
+}
+
+fn pill_window_tree(root : view::View) -> Unit {
+  let _ = root.ground(view::Live::Is(0x00000000L))
+  build_pill_content(root)
+}

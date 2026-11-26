@@ -1,0 +1,142 @@
+import "lg"
+import "signals"
+
+pub struct CaptionLine {
+  pub speaker : String
+  pub source : String
+  pub translated : String
+  pub time : String
+  pub live : Bool
+}
+
+let app_dark : signals::Signal[Bool] = signals::signal(true)
+let tray_ready : signals::Signal[Bool] = signals::signal(false)
+let platform_os : signals::Signal[String] = signals::signal("Desktop")
+let platform_arch : signals::Signal[String] = signals::signal("native")
+
+let is_recording : signals::Signal[Bool] = signals::signal(false)
+let audio_source_mode : signals::Signal[Int] = signals::signal(0)
+let audio_backend : signals::Signal[String] = signals::signal("Idle")
+let audio_error : signals::Signal[String] = signals::signal("")
+let audio_rms : signals::Signal[Double] = signals::signal(0.0)
+let audio_peak : signals::Signal[Double] = signals::signal(0.0)
+let audio_packets : signals::Signal[Int] = signals::signal(0)
+let audio_rate : signals::Signal[Int] = signals::signal(48000)
+let elapsed_secs : signals::Signal[Int] = signals::signal(0)
+let recording_started_ms : signals::Ref[Double] = signals::ref_new(0.0)
+
+let waveform_bars : signals::Ref[Array[Double]] = signals::ref_new([
+  0.14, 0.22, 0.36, 0.28, 0.52, 0.68, 0.44, 0.31,
+  0.58, 0.74, 0.62, 0.38, 0.48, 0.29, 0.20, 0.12,
+])
+let waveform_ver : signals::Signal[Int] = signals::signal(0)
+
+let pill_wid : signals::Ref[Int] = signals::ref_new(0)
+let pill_visible : signals::Signal[Bool] = signals::signal(false)
+
+let caption_wid : signals::Ref[Int] = signals::ref_new(0)
+let caption_visible : signals::Signal[Bool] = signals::signal(false)
+let caption_compact : signals::Signal[Bool] = signals::signal(false)
+let caption_lines : signals::Ref[Array[CaptionLine]] = signals::ref_new([
+  CaptionLine::{
+    speaker: "System Audio",
+    source: "Let's walk through the cross-platform Pion and Invar architecture for macOS and Windows.",
+    translated: "我们先过一遍 macOS 和 Windows 共享的 Pion + Invar 跨端架构。",
+    time: "00:08",
+    live: false,
+  },
+  CaptionLine::{
+    speaker: "You",
+    source: "The floating pill stays non-activating and excluded from screen sharing on both platforms.",
+    translated: "悬浮录音胶囊在双端都保持不抢焦点，并且自动排除出屏幕共享画面。",
+    time: "00:19",
+    live: false,
+  },
+  CaptionLine::{
+    speaker: "System Audio",
+    source: "CoreAudio Process Tap and WASAPI Loopback feed live RMS levels straight into the waveform.",
+    translated: "CoreAudio Process Tap 与 WASAPI Loopback 实时把电平回调进波形条。",
+    time: "00:31",
+    live: true,
+  },
+])
+
+let selected_recording_idx : signals::Signal[Int] = signals::signal(0)
+
+fn accent_green() -> Int64 {
+  if lg::is_dark() { 0x34D399FFL } else { 0x047857FFL }
+}
+
+fn accent_green_soft() -> Int64 {
+  if lg::is_dark() { 0x34D39926L } else { 0x0478571FL }
+}
+
+fn destructive_red() -> Int64 {
+  if lg::is_dark() { 0xFF453AFFL } else { 0xDC241EFFL }
+}
+
+fn destructive_red_soft() -> Int64 {
+  if lg::is_dark() { 0xFF453A26L } else { 0xDC241E1AL }
+}
+
+fn glass_ink_primary() -> Int64 {
+  if lg::is_dark() { 0xFFFFFFF2L } else { 0x000000F2L }
+}
+
+fn glass_ink_secondary() -> Int64 {
+  if lg::is_dark() { 0xFFFFFFCCL } else { 0x000000C7L }
+}
+
+fn glass_ink_tertiary() -> Int64 {
+  if lg::is_dark() { 0xFFFFFFA3L } else { 0x0000009EL }
+}
+
+fn waveform_unlit() -> Int64 {
+  if lg::is_dark() { 0xFFFFFF33L } else { 0x11182738L }
+}
+
+fn source_mode_label(mode : Int) -> String {
+  if mode == 0 {
+    "System + Mic"
+  } else if mode == 1 {
+    "System Audio"
+  } else {
+    "Microphone"
+  }
+}
+
+fn format_mmss(secs : Int) -> String {
+  let s = if secs < 0 { 0 } else { secs }
+  let m = s / 60
+  let r = s % 60
+  let ms = if m < 10 { "0\{m}" } else { "\{m}" }
+  let rs = if r < 10 { "0\{r}" } else { "\{r}" }
+  "\{ms}:\{rs}"
+}
+
+fn format_pct(v : Double) -> String {
+  let p = (v * 100.0).round().to_int()
+  let c = if p < 0 { 0 } else if p > 100 { 100 } else { p }
+  "\{c}%"
+}
+
+fn cycle_audio_source() -> Unit {
+  let next = (audio_source_mode.untracked() + 1) % 3
+  audio_source_mode.set(next)
+  if is_recording.untracked() {
+    let _ = rc_audio_start(next)
+  }
+  sync_tray_menu()
+}
+
+fn toggle_theme() -> Unit {
+  let next = !app_dark.untracked()
+  app_dark.set(next)
+  lg::set_dark(Some(next))
+  invalidate_floating()
+}
+
+fn invalidate_floating() -> Unit {
+  if pill_wid.v > 0 { rc_invalidate(pill_wid.v) }
+  if caption_wid.v > 0 { rc_invalidate(caption_wid.v) }
+}
