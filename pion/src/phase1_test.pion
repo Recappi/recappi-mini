@@ -1,0 +1,129 @@
+import "lg"
+import "ui"
+
+test "cloud recording page and transcript parsers match Recappi.Core" {
+  let page_json = "{\"recordings\":[{\"id\":\"rec-1\",\"title\":\"Design Sync\",\"status\":\"ready\",\"durationSeconds\":125,\"createdAt\":\"2026-11-26T14:30:00Z\"}],\"nextCursor\":\"cur-2\"}"
+  let page = parse_cloud_recording_page(page_json)
+  debug_assert(page.items.length() == 1, "1 recording")
+  debug_assert(page.items[0].id == "rec-1", "id")
+  debug_assert(page.items[0].duration_ms == 125000, "seconds -> ms")
+  debug_assert(page.next_cursor == "cur-2", "cursor")
+
+  // Seconds-based segments should normalize to milliseconds.
+  let tr_json = "{\"status\":\"ready\",\"segments\":[{\"id\":\"a\",\"start\":1.5,\"end\":4.0,\"speaker\":\"Alice\",\"text\":\"Hello team\"}],\"summaryInsights\":{\"tldr\":\"Short summary\",\"keyPoints\":[\"Point A\"],\"decisions\":[\"Ship Phase 1\"],\"actionItems\":[{\"owner\":\"Peng\",\"task\":\"Verify dual builds\"}]}}"
+  let tr = parse_cloud_transcript("rec-1", tr_json)
+  debug_assert(tr.segments.length() == 1, "1 segment")
+  debug_assert(tr.segments[0].start_ms == 1500, "normalized start_ms")
+  debug_assert(tr.segments[0].end_ms == 4000, "normalized end_ms")
+  debug_assert(tr.tldr == "Short summary", "tldr")
+  debug_assert(tr.sections.length() == 3, "3 summary sections")
+  debug_assert(tr.sections[2].items[0] == "Peng: Verify dual builds", "action item owner")
+}
+
+test "ask history, billing, and realtime caption WS reducer" {
+  let bill = parse_billing_status("{\"planName\":\"Pro\",\"usedMinutes\":42,\"limitMinutes\":300}")
+  debug_assert(bill.plan_name == "Pro", "plan")
+  debug_assert(bill.used_minutes == 42.0, "used")
+
+  let ask = parse_ask_history("{\"messages\":[{\"id\":\"m1\",\"role\":\"assistant\",\"content\":\"Done\",\"citations\":[{\"startMs\":25000,\"snippet\":\"quote\"}]}]}")
+  debug_assert(ask.length() == 1, "1 ask message")
+  debug_assert(ask[0].citations.length() == 1, "1 citation")
+  debug_assert(ask[0].citations[0].label == "00:25", "citation label")
+
+  let mut lines : Array[CaptionLine] = []
+  lines = reduce_ws_caption_event(lines, "{\"type\":\"conversation.item.input_audio_transcription.delta\",\"item_id\":\"i1\",\"delta\":\"Hello \"}", "00:01")
+  lines = reduce_ws_caption_event(lines, "{\"type\":\"conversation.item.input_audio_transcription.delta\",\"item_id\":\"i1\",\"delta\":\"world\"}", "00:02")
+  lines = reduce_ws_caption_event(lines, "{\"type\":\"session.output_transcript.delta\",\"item_id\":\"i1\",\"delta\":\"你好世界\"}", "00:02")
+  lines = reduce_ws_caption_event(lines, "{\"type\":\"conversation.item.input_audio_transcription.completed\",\"item_id\":\"i1\",\"transcript\":\"Hello world.\"}", "00:03")
+  debug_assert(lines.length() == 1, "merged into 1 line")
+  debug_assert(lines[0].source == "Hello world.", "completed source")
+  debug_assert(lines[0].translated == "你好世界", "translated delta")
+  debug_assert(!lines[0].live, "marked finalized")
+}
+
+test "library passes apple ui audit across all tabs in dark and light" {
+  seed_demo_library()
+
+  let check_tab = fn(tab : Int, dark : Bool, lbl : String) -> Unit {
+    lg::set_dark(Some(dark))
+    app_dark.set(dark)
+    active_tab.set(tab)
+    let t = ui::Tester::tree(fn(root) {
+      ui::set_tree_theme(fn() { lg::ui_theme() })
+      build_library(root)
+    }, width=1040.0, height=680.0, dark=dark)
+    lg::assert_apple_ui(t, label=lbl)
+  }
+
+  check_tab(0, true, "recappi-library-summary-dark")
+  check_tab(1, true, "recappi-library-transcript-dark")
+  check_tab(2, true, "recappi-library-ask-dark")
+  check_tab(3, true, "recappi-library-account-dark")
+  check_tab(0, false, "recappi-library-summary-light")
+  check_tab(3, false, "recappi-library-account-light")
+}
+
+test "floating pill has zero nested glass in idle, recording, uploading, and done" {
+  lg::set_dark(Some(true))
+  is_recording.set(false)
+  pill_stage.set("idle")
+  let t_idle = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_pill_content(root)
+  }, width=pill_win_w, height=pill_win_h_idle, dark=true)
+  lg::assert_no_nested_glass(t_idle, label="recappi-pill-idle", allow_large_overlay=true)
+
+  is_recording.set(true)
+  elapsed_secs.set(75)
+  let t_rec = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_pill_content(root)
+  }, width=pill_win_w, height=pill_win_h_rec, dark=true)
+  lg::assert_no_nested_glass(t_rec, label="recappi-pill-rec", allow_large_overlay=true)
+
+  is_recording.set(false)
+  pill_stage.set("uploading")
+  pill_progress.set(0.62)
+  pill_status_text.set("Uploading part 2...")
+  let t_up = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_pill_content(root)
+  }, width=pill_win_w, height=pill_win_h_rec, dark=true)
+  lg::assert_no_nested_glass(t_up, label="recappi-pill-uploading", allow_large_overlay=true)
+
+  pill_stage.set("done")
+  pill_status_text.set("Summary Ready")
+  let t_dn = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_pill_content(root)
+  }, width=pill_win_w, height=pill_win_h_idle, dark=true)
+  lg::assert_no_nested_glass(t_dn, label="recappi-pill-done", allow_large_overlay=true)
+  pill_stage.set("idle")
+}
+
+test "live caption panel has zero nested glass and zero scroll faults" {
+  lg::set_dark(Some(true))
+  caption_compact.set(false)
+  let t_exp = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_caption_content(root)
+  }, width=caption_expanded_w, height=caption_expanded_h, dark=true)
+  lg::assert_no_nested_glass(t_exp, label="recappi-caption-expanded", allow_large_overlay=true)
+  t_exp.assert_scrollable(label="recappi-caption-expanded")
+
+  caption_compact.set(true)
+  let t_cmp = ui::Tester::tree(fn(root) {
+    ui::set_tree_theme(fn() { lg::ui_theme() })
+    build_caption_content(root)
+  }, width=caption_compact_w, height=caption_compact_h, dark=true)
+  lg::assert_no_nested_glass(t_cmp, label="recappi-caption-compact", allow_large_overlay=true)
+}
+
+test "formatters and json escaping" {
+  debug_assert(format_mmss(0) == "00:00", "00:00")
+  debug_assert(format_mmss(65) == "01:05", "01:05")
+  debug_assert(format_duration_ms(3665000) == "1:01:05", "1h 1m 5s")
+  debug_assert(format_pct(0.384) == "38%", "38%")
+  debug_assert(json_esc("a\"b\\c\nd") == "a\\\"b\\\\c\\nd", "json_esc")
+  debug_assert(str_contains_ci("Recappi Architecture", "arch"), "ci search")
+}

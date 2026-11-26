@@ -1,0 +1,852 @@
+import "json"
+import "signals"
+import "ui"
+
+struct PendingHttp {
+  id : Int
+  on_done : (Int, String, String, String) -> Unit
+}
+
+struct PendingSse {
+  id : Int
+  on_event : (String, String) -> Unit
+  on_end : (Int, String) -> Unit
+}
+
+let next_req_id : signals::Ref[Int] = signals::ref_new(1)
+let pending_http : signals::Ref[Array[PendingHttp]] = signals::ref_new([])
+let pending_sse : signals::Ref[Array[PendingSse]] = signals::ref_new([])
+let auth_token_key : String = "recappi_bearer_token"
+
+fn cloud_origin() -> String {
+  let o = ui::env("RECAPPI_ORIGIN")
+  if o != "" { o } else { "https://recordmeet.ing" }
+}
+
+fn alloc_req_id() -> Int {
+  let id = next_req_id.v
+  next_req_id.v = id + 1
+  id
+}
+
+fn current_token() -> String {
+  account_ref.v.token
+}
+
+fn persist_renewed_token(tok : String) -> Unit {
+  if tok == "" { return }
+  let cur = account_ref.v
+  if cur.token != tok {
+    account_ref.v = Account::{ ..cur, token: tok }
+    let _ = rc_secret_set_str(auth_token_key, tok)
+  }
+}
+
+fn http_json(
+  method : String,
+  path : String,
+  body : String,
+  on_done : (Int, String, String, String) -> Unit,
+) -> Unit {
+  let id = alloc_req_id()
+  pending_http.v.push(PendingHttp::{ id: id, on_done: on_done })
+  let url = if path.starts_with("http") { path } else { "\{cloud_origin()}\{path}" }
+  rc_http_req_call(id, method, url, current_token(), body, "application/json", "")
+}
+
+fn http_download(
+  path : String,
+  save_path : String,
+  on_done : (Int, String, String, String) -> Unit,
+) -> Unit {
+  let id = alloc_req_id()
+  pending_http.v.push(PendingHttp::{ id: id, on_done: on_done })
+  let url = if path.starts_with("http") { path } else { "\{cloud_origin()}\{path}" }
+  rc_http_req_call(id, "GET", url, current_token(), "", "*/*", save_path)
+}
+
+fn http_put_file_slice(
+  path : String,
+  file_path : String,
+  offset : Int64,
+  length : Int64,
+  on_done : (Int, String, String, String) -> Unit,
+) -> Unit {
+  let id = alloc_req_id()
+  pending_http.v.push(PendingHttp::{ id: id, on_done: on_done })
+  let url = if path.starts_with("http") { path } else { "\{cloud_origin()}\{path}" }
+  rc_http_put_slice_call(id, url, current_token(), file_path, offset, length)
+}
+
+fn http_sse(
+  path : String,
+  body : String,
+  on_event : (String, String) -> Unit,
+  on_end : (Int, String) -> Unit,
+) -> Unit {
+  let id = alloc_req_id()
+  pending_sse.v.push(PendingSse::{ id: id, on_event: on_event, on_end: on_end })
+  let url = if path.starts_with("http") { path } else { "\{cloud_origin()}\{path}" }
+  rc_http_req_call(id, "POST", url, current_token(), body, "text/event-stream", "")
+}
+
+fn dispatch_http_event(o : json::JsonObject) -> Unit {
+  let id = jint(o, "id", 0)
+  let status = jint(o, "status", 0)
+  let body = jstr(o, "body", "")
+  let auth_tok = jstr(o, "auth_token", "")
+  let err = jstr(o, "error", "")
+  if auth_tok != "" { persist_renewed_token(auth_tok) }
+
+  let arr = pending_http.v
+  let rest : Array[PendingHttp] = []
+  let mut found : Option[(Int, String, String, String) -> Unit] = None
+  let mut i = 0
+  while i < arr.length() {
+    if arr[i].id == id && found is None {
+      found = Some(arr[i].on_done)
+    } else {
+      rest.push(arr[i])
+    }
+    i += 1
+  }
+  pending_http.v = rest
+  match found {
+    Some(cb) => cb(status, body, auth_tok, err)
+    None => ()
+  }
+}
+
+fn dispatch_sse_event(o : json::JsonObject) -> Unit {
+  let id = jint(o, "id", 0)
+  let ev = jstr(o, "event", "message")
+  let data = jstr(o, "data", "")
+  let arr = pending_sse.v
+  let mut i = 0
+  while i < arr.length() {
+    if arr[i].id == id {
+      (arr[i].on_event)(ev, data)
+      return
+    }
+    i += 1
+  }
+}
+
+fn dispatch_sse_end(o : json::JsonObject) -> Unit {
+  let id = jint(o, "id", 0)
+  let status = jint(o, "status", 0)
+  let err = jstr(o, "error", "")
+  let arr = pending_sse.v
+  let rest : Array[PendingSse] = []
+  let mut found : Option[(Int, String) -> Unit] = None
+  let mut i = 0
+  while i < arr.length() {
+    if arr[i].id == id && found is None {
+      found = Some(arr[i].on_end)
+    } else {
+      rest.push(arr[i])
+    }
+    i += 1
+  }
+  pending_sse.v = rest
+  match found {
+    Some(cb) => cb(status, err)
+    None => ()
+  }
+}
+
+fn dispatch_ws_msg(o : json::JsonObject) -> Unit {
+  let text = jstr(o, "text", "")
+  if text == "" { return }
+  let t = format_mmss(elapsed_secs.untracked())
+  caption_lines.v = reduce_ws_caption_event(caption_lines.v, text, t)
+  caption_ver.set(caption_ver.untracked() + 1)
+  invalidate_floating()
+}
+
+fn dispatch_ws_status(o : json::JsonObject) -> Unit {
+  let st = jstr(o, "state", "closed")
+  caption_ws_state.set(st)
+  invalidate_floating()
+}
+
+fn open_playback_file(rec_id : String, path : String) -> Unit {
+  if path == "" { return }
+  let res = rc_play_open_path(path)
+  match json_of(res) {
+    Some(json::Json::Object(o)) => {
+      if jbool(o, "ok", false) {
+        play_rec_id.set(rec_id)
+        play_playing.set(false)
+        play_pos_ms.set(0)
+        play_dur_ms.set(jint(o, "dur_ms", 0))
+        let arr = jarr(o, "peaks")
+        let peaks : Array[Double] = []
+        let mut i = 0
+        while i < arr.length() {
+          match arr[i] {
+            json::Json::Float(v) => peaks.push(v)
+            json::Json::Int(n) => peaks.push(n.to_double())
+            _ => peaks.push(0.15)
+          }
+          i += 1
+        }
+        if peaks.length() > 0 {
+          play_peaks_ref.v = peaks
+          play_peaks_ver.set(play_peaks_ver.untracked() + 1)
+        }
+      }
+    }
+    _ => ()
+  }
+}
+
+fn select_recording_id(id : String) -> Unit {
+  selected_id.set(id)
+  if active_tab.untracked() == 3 {
+    active_tab.set(0)
+  }
+  let rec = match find_recording_by_id(id) {
+    Some(r) => r
+    None => return
+  }
+
+  if !account_ref.v.signed_in && (rec.id == "demo-1" || rec.id == "demo-2" || rec.id == "demo-3") {
+    detail_ref.v = demo_detail_for(rec.id)
+    detail_ver.set(detail_ver.untracked() + 1)
+    ask_messages_ref.v = demo_ask_messages()
+    ask_suggestions_ref.v = demo_ask_suggestions()
+    ask_ver.set(ask_ver.untracked() + 1)
+    play_rec_id.set(rec.id)
+    play_playing.set(false)
+    play_pos_ms.set(if rec.id == "demo-1" { 420000 } else { 0 })
+    play_dur_ms.set(rec.duration_ms)
+    play_peaks_ref.v = default_demo_peaks()
+    play_peaks_ver.set(play_peaks_ver.untracked() + 1)
+    return
+  }
+
+  if rec.audio_path != "" && rc_file_size_path(rec.audio_path) > 44L {
+    open_playback_file(rec.id, rec.audio_path)
+  } else if rec.cloud_id != "" && account_ref.v.signed_in {
+    let cached = local_audio_cache_path(rec.cloud_id)
+    if rc_file_size_path(cached) > 44L {
+      open_playback_file(rec.id, cached)
+    } else {
+      play_rec_id.set(rec.id)
+      play_pos_ms.set(0)
+      play_dur_ms.set(rec.duration_ms)
+      http_download("/api/recordings/\{rec.cloud_id}/audio", cached, fn(st, _b, _tk, _err) {
+        if st >= 200 && st < 300 && selected_id.untracked() == rec.id {
+          open_playback_file(rec.id, cached)
+        }
+      })
+    }
+  }
+
+  if rec.cloud_id != "" && account_ref.v.signed_in {
+    cloud_load_detail(rec.cloud_id)
+    cloud_load_ask_thread(rec.cloud_id)
+    cloud_load_ask_suggestions(rec.cloud_id)
+  } else {
+    detail_ref.v = TranscriptDetail::{
+      recording_id: rec.id,
+      status: rec.status,
+      tldr: "Local recording saved on disk. Sign in and click Upload to transcribe and generate AI summary.",
+      summary_markdown: "",
+      sections: [],
+      segments: [],
+    }
+    detail_ver.set(detail_ver.untracked() + 1)
+    ask_messages_ref.v = []
+    ask_suggestions_ref.v = []
+    ask_ver.set(ask_ver.untracked() + 1)
+  }
+}
+
+fn cloud_load_billing() -> Unit {
+  if !account_ref.v.signed_in { return }
+  http_json("GET", "/api/billing/status", "", fn(st, body, _tk, _err) {
+    if st >= 200 && st < 300 {
+      billing_ref.v = parse_billing_status(body)
+      billing_ver.set(billing_ver.untracked() + 1)
+    }
+  })
+}
+
+fn cloud_refresh_library() -> Unit {
+  let locals = load_local_recordings()
+  if !account_ref.v.signed_in {
+    if locals.length() > 0 {
+      recordings_ref.v = locals
+      recordings_ver.set(recordings_ver.untracked() + 1)
+      select_recording_id(locals[0].id)
+    }
+    return
+  }
+  library_loading.set(true)
+  library_banner.set("")
+  http_json("GET", "/api/recordings?limit=50", "", fn(st, body, _tk, err) {
+    library_loading.set(false)
+    if st >= 200 && st < 300 {
+      let page = parse_cloud_recording_page(body)
+      let merged : Array[RecordingItem] = []
+      let mut i = 0
+      while i < locals.length() {
+        let loc = locals[i]
+        let mut matched_cloud = false
+        let mut k = 0
+        while k < page.items.length() {
+          if loc.cloud_id != "" && page.items[k].cloud_id == loc.cloud_id {
+            matched_cloud = true
+          }
+          k += 1
+        }
+        if !matched_cloud { merged.push(loc) }
+        i += 1
+      }
+      let mut j = 0
+      while j < page.items.length() {
+        merged.push(page.items[j])
+        j += 1
+      }
+      recordings_ref.v = merged
+      recordings_ver.set(recordings_ver.untracked() + 1)
+      if merged.length() > 0 {
+        let cur = selected_id.untracked()
+        if cur == "" || find_recording_by_id(cur) is None {
+          select_recording_id(merged[0].id)
+        }
+      }
+    } else if st == 401 {
+      auth_clear_local_session()
+      library_banner.set("Session expired. Please sign in again.")
+    } else {
+      library_banner.set(if err != "" { err } else { "Library sync failed (HTTP \{st})" })
+    }
+  })
+}
+
+fn cloud_load_detail(cloud_id : String) -> Unit {
+  if cloud_id == "" || !account_ref.v.signed_in { return }
+  detail_loading.set(true)
+  http_json("GET", "/api/recordings/\{cloud_id}/transcript", "", fn(st, body, _tk, _err) {
+    detail_loading.set(false)
+    if st >= 200 && st < 300 {
+      if selected_id.untracked() == cloud_id {
+        detail_ref.v = parse_cloud_transcript(cloud_id, body)
+        detail_ver.set(detail_ver.untracked() + 1)
+      }
+    }
+  })
+}
+
+fn cloud_load_ask_thread(cloud_id : String) -> Unit {
+  if cloud_id == "" || !account_ref.v.signed_in { return }
+  http_json("GET", "/api/recordings/\{cloud_id}/ask-thread", "", fn(st, body, _tk, _err) {
+    if st >= 200 && st < 300 && selected_id.untracked() == cloud_id {
+      ask_messages_ref.v = parse_ask_history(body)
+      ask_ver.set(ask_ver.untracked() + 1)
+    }
+  })
+}
+
+fn cloud_load_ask_suggestions(cloud_id : String) -> Unit {
+  if cloud_id == "" || !account_ref.v.signed_in { return }
+  http_json("GET", "/api/recordings/\{cloud_id}/ask-suggestions", "", fn(st, body, _tk, _err) {
+    if st >= 200 && st < 300 && selected_id.untracked() == cloud_id {
+      ask_suggestions_ref.v = parse_ask_suggestions(body)
+      ask_ver.set(ask_ver.untracked() + 1)
+    }
+  })
+}
+
+fn cloud_send_ask_message(question : String) -> Unit {
+  let q = question.trim()
+  if q == "" || ask_streaming.untracked() { return }
+  let rec = match selected_recording() {
+    Some(r) => r
+    None => return
+  }
+
+  let msgs = ask_messages_ref.v
+  let next : Array[AskMessage] = []
+  let mut i = 0
+  while i < msgs.length() {
+    next.push(msgs[i])
+    i += 1
+  }
+  next.push(AskMessage::{ id: "u-\{rc_epoch_ms()}", role: "user", text: q, citations: [] })
+  let asst_id = "a-\{rc_epoch_ms()}"
+  next.push(AskMessage::{ id: asst_id, role: "assistant", text: "", citations: [] })
+  ask_messages_ref.v = next
+  ask_ver.set(ask_ver.untracked() + 1)
+  ask_field.set("")
+
+  if !account_ref.v.signed_in || rec.cloud_id == "" {
+    let arr = ask_messages_ref.v
+    if arr.length() > 0 {
+      let last = arr[arr.length() - 1]
+      arr[arr.length() - 1] = AskMessage::{
+        ..last,
+        text: "Sign in to Recappi Cloud in Account & Settings to stream live Ask AI answers over your recordings.",
+      }
+      ask_ver.set(ask_ver.untracked() + 1)
+    }
+    return
+  }
+
+  ask_streaming.set(true)
+  let payload = "{\"question\":\"\{json_esc(q)}\"}"
+  http_sse(
+    "/api/recordings/\{rec.cloud_id}/ask-thread/messages",
+    payload,
+    fn(ev, data) {
+      let arr = ask_messages_ref.v
+      if arr.length() == 0 { return }
+      let idx = arr.length() - 1
+      let cur = arr[idx]
+      match json_of(data) {
+        Some(json::Json::Object(o)) => {
+          if ev == "answer_delta" || ev == "delta" || ev == "message" {
+            let chunk = jstr(o, "delta", jstr(o, "text", jstr(o, "content", "")))
+            if chunk != "" {
+              arr[idx] = AskMessage::{ ..cur, text: cur.text + chunk }
+              ask_ver.set(ask_ver.untracked() + 1)
+            }
+          } else if ev == "citation" {
+            let ms = jint(o, "startMs", jint(o, "start_ms", 0))
+            let cits : Array[AskCitation] = []
+            let mut k = 0
+            while k < cur.citations.length() {
+              cits.push(cur.citations[k])
+              k += 1
+            }
+            cits.push(AskCitation::{
+              label: jstr(o, "label", format_duration_ms(ms)),
+              start_ms: ms,
+              snippet: jstr(o, "snippet", jstr(o, "quote", "")),
+            })
+            arr[idx] = AskMessage::{ ..cur, citations: cits }
+            ask_ver.set(ask_ver.untracked() + 1)
+          } else if ev == "error" {
+            let em = jstr(o, "message", jstr(o, "error", "Ask AI stream error"))
+            arr[idx] = AskMessage::{ ..cur, text: if cur.text == "" { em } else { cur.text + "\n" + em } }
+            ask_ver.set(ask_ver.untracked() + 1)
+          }
+        }
+        _ => ()
+      }
+    },
+    fn(_st, err) {
+      ask_streaming.set(false)
+      if err != "" {
+        let arr = ask_messages_ref.v
+        if arr.length() > 0 && arr[arr.length() - 1].text == "" {
+          arr[arr.length() - 1] = AskMessage::{ ..arr[arr.length() - 1], text: "Stream failed: \{err}" }
+          ask_ver.set(ask_ver.untracked() + 1)
+        }
+      }
+    },
+  )
+}
+
+fn cloud_trigger_summarize(cloud_id : String) -> Unit {
+  if cloud_id == "" || !account_ref.v.signed_in { return }
+  library_banner.set("Regenerating AI summary...")
+  http_json("POST", "/api/recordings/\{cloud_id}/summarize", "{}", fn(st, _b, _tk, err) {
+    if st >= 200 && st < 300 {
+      library_banner.set("Summary refreshed.")
+      cloud_load_detail(cloud_id)
+    } else {
+      library_banner.set(if err != "" { err } else { "Summarize failed (HTTP \{st})" })
+    }
+  })
+}
+
+fn cloud_delete_recording(rec : RecordingItem) -> Unit {
+  if rec.is_local && rec.local_id != "" {
+    let _ = delete_local_recording(rec.local_id)
+  }
+  if rec.cloud_id != "" && account_ref.v.signed_in {
+    http_json("DELETE", "/api/recordings/\{rec.cloud_id}", "", fn(_st, _b, _tk, _err) { () })
+  }
+  remove_recording_from_list(rec.id)
+}
+
+fn poll_transcription_job(local_id : String, cloud_id : String, job_id : String) -> Unit {
+  if job_id == "" || !account_ref.v.signed_in { return }
+  http_json("GET", "/api/jobs/\{job_id}", "", fn(st, body, _tk, _err) {
+    if st < 200 || st >= 300 {
+      pill_stage.set("done")
+      pill_status_text.set("Uploaded")
+      return
+    }
+    match json_of(body) {
+      Some(json::Json::Object(o)) => {
+        let job_o = match jobj(o, "job") {
+          Some(j) => j
+          None => o
+        }
+        let jst = ascii_lower(jstr(job_o, "status", ""))
+        let pct = match jobj(job_o, "chunkProgress") {
+          Some(cp) => jnum(cp, "percent", 50.0) / 100.0
+          None => 0.55
+        }
+        if jst == "succeeded" || jst == "completed" {
+          pill_stage.set("done")
+          pill_progress.set(1.0)
+          pill_status_text.set("Summary Ready")
+          match find_recording_by_id(cloud_id) {
+            Some(r) => {
+              let done_r = RecordingItem::{ ..r, status: "ready", upload_stage: "", upload_progress: 1.0 }
+              upsert_recording(done_r)
+              if local_id != "" { let _ = save_local_recording(done_r) }
+            }
+            None => ()
+          }
+          cloud_load_detail(cloud_id)
+          cloud_refresh_library()
+          if pill_visible.untracked() { place_pill() }
+        } else if jst == "failed" || jst == "error" {
+          pill_stage.set("idle")
+          library_banner.set("Transcription failed on server.")
+          if pill_visible.untracked() { place_pill() }
+        } else {
+          pill_stage.set("uploading")
+          pill_progress.set(0.5 + pct * 0.5)
+          pill_status_text.set("Transcribing \{format_pct(pct)}")
+          schedule_after_ms(2500.0, fn() { poll_transcription_job(local_id, cloud_id, job_id) })
+        }
+      }
+      _ => ()
+    }
+  })
+}
+
+fn upload_next_part(
+  local_id : String,
+  cloud_id : String,
+  wav_path : String,
+  total_bytes : Int64,
+  part_size : Int64,
+  part_num : Int,
+  etags : Array[(Int, String)],
+) -> Unit {
+  let offset = (part_num - 1).to_int64() * part_size
+  if offset >= total_bytes {
+    let sb = StringBuilder::new()
+    sb.write_string("{\"parts\":[")
+    let mut i = 0
+    while i < etags.length() {
+      let (pn, et) = etags[i]
+      if i > 0 { sb.write_string(",") }
+      sb.write_string("{\"partNumber\":\{pn},\"etag\":\"\{json_esc(et)}\"}")
+      i += 1
+    }
+    sb.write_string("]}")
+    pill_status_text.set("Finalizing upload...")
+    http_json("POST", "/api/recordings/\{cloud_id}/complete", sb.to_string(), fn(st, _b, _tk, err) {
+      if st < 200 || st >= 300 {
+        pill_stage.set("idle")
+        library_banner.set(if err != "" { err } else { "Upload complete failed (HTTP \{st})" })
+        if pill_visible.untracked() { place_pill() }
+        return
+      }
+      pill_status_text.set("Starting transcription...")
+      let tr_body = "{\"language\":\"\{json_esc(caption_src_lang.untracked())}\"}"
+      http_json("POST", "/api/recordings/\{cloud_id}/transcribe", tr_body, fn(st2, body2, _tk2, _err2) {
+        if st2 >= 200 && st2 < 300 {
+          match json_of(body2) {
+            Some(json::Json::Object(o)) => {
+              let jid = jstr(o, "jobId", jstr(o, "id", ""))
+              if jid != "" {
+                poll_transcription_job(local_id, cloud_id, jid)
+                return
+              }
+            }
+            _ => ()
+          }
+        }
+        pill_stage.set("done")
+        pill_progress.set(1.0)
+        pill_status_text.set("Uploaded")
+        cloud_refresh_library()
+        if pill_visible.untracked() { place_pill() }
+      })
+    })
+    return
+  }
+
+  let rem = total_bytes - offset
+  let chunk = if rem < part_size { rem } else { part_size }
+  let frac = offset.to_double() / total_bytes.to_double()
+  pill_progress.set(frac * 0.5)
+  pill_status_text.set("Uploading part \{part_num}...")
+
+  http_put_file_slice("/api/recordings/\{cloud_id}/parts/\{part_num}", wav_path, offset, chunk, fn(st, body, _tk, err) {
+    if st < 200 || st >= 300 {
+      pill_stage.set("idle")
+      library_banner.set(if err != "" { err } else { "Part \{part_num} upload failed (HTTP \{st})" })
+      if pill_visible.untracked() { place_pill() }
+      return
+    }
+    let mut etag = ""
+    match json_of(body) {
+      Some(json::Json::Object(o)) => { etag = jstr(o, "etag", jstr(o, "eTag", "")) }
+      _ => ()
+    }
+    etags.push((part_num, etag))
+    upload_next_part(local_id, cloud_id, wav_path, total_bytes, part_size, part_num + 1, etags)
+  })
+}
+
+fn cloud_upload_local_recording(local_id : String) -> Unit {
+  if !account_ref.v.signed_in {
+    active_tab.set(3)
+    library_banner.set("Sign in to Recappi Cloud to upload and transcribe recordings.")
+    return
+  }
+  let rec = match find_recording_by_id(local_id) {
+    Some(r) => r
+    None => return
+  }
+  let fsize = rc_file_size_path(rec.audio_path)
+  if fsize <= 44L {
+    library_banner.set("Audio file is empty or missing.")
+    return
+  }
+
+  pill_stage.set("uploading")
+  pill_progress.set(0.05)
+  pill_status_text.set("Creating cloud recording...")
+  if pill_visible.untracked() { place_pill() }
+
+  let body = "{\"title\":\"\{json_esc(rec.title)}\",\"contentType\":\"audio/wav\",\"durationMs\":\{rec.duration_ms}}"
+  http_json("POST", "/api/recordings", body, fn(st, resp, _tk, err) {
+    if st < 200 || st >= 300 {
+      pill_stage.set("idle")
+      library_banner.set(if err != "" { err } else { "Create recording failed (HTTP \{st})" })
+      if pill_visible.untracked() { place_pill() }
+      return
+    }
+    match json_of(resp) {
+      Some(json::Json::Object(o)) => {
+        let cid = jstr(o, "id", "")
+        let ps_raw = jint(o, "partSize", jint(o, "maxPartBytes", 5242880))
+        let ps = if ps_raw > 0 { ps_raw.to_int64() } else { 5242880L }
+        if cid == "" {
+          pill_stage.set("idle")
+          return
+        }
+        let updated = RecordingItem::{ ..rec, id: cid, cloud_id: cid, status: "uploading", upload_stage: "uploading" }
+        upsert_recording(updated)
+        let _ = save_local_recording(updated)
+        selected_id.set(cid)
+        upload_next_part(rec.local_id, cid, rec.audio_path, fsize, ps, 1, [])
+      }
+      _ => { pill_stage.set("idle") }
+    }
+  })
+}
+
+fn cloud_start_live_captions(on_ready : (Bool) -> Unit) -> Unit {
+  if !account_ref.v.signed_in {
+    caption_ws_state.set("preview")
+    on_ready(false)
+    return
+  }
+  caption_ws_state.set("connecting")
+  let tgt = caption_tgt_lang.untracked()
+  let body = if tgt != "" {
+    "{\"mode\":\"translation\",\"language\":\"\{json_esc(caption_src_lang.untracked())}\",\"targetLanguage\":\"\{json_esc(tgt)}\",\"delay\":\"low\",\"expiresAfterSeconds\":60,\"includeSourceTranscript\":true}"
+  } else {
+    "{\"mode\":\"transcription\",\"language\":\"\{json_esc(caption_src_lang.untracked())}\",\"delay\":\"low\",\"expiresAfterSeconds\":60}"
+  }
+  http_json("POST", "/api/openai/realtime/sessions", body, fn(st, resp, _tk, _err) {
+    if st < 200 || st >= 300 {
+      caption_ws_state.set("closed")
+      on_ready(false)
+      return
+    }
+    match json_of(resp) {
+      Some(json::Json::Object(o)) => {
+        let ws_url = jstr(o, "websocketUrl", jstr(o, "url", ""))
+        let tok = jstr(o, "token", "")
+        let ttype = jstr(o, "tokenType", "Bearer")
+        if ws_url != "" {
+          let auth_hdr = if tok != "" { "\{ttype} \{tok}" } else { "" }
+          let ok = rc_ws_connect_call(ws_url, auth_hdr, cloud_origin())
+          on_ready(ok)
+          return
+        }
+      }
+      _ => ()
+    }
+    caption_ws_state.set("closed")
+    on_ready(false)
+  })
+}
+
+fn cloud_stop_live_captions() -> Unit {
+  rc_ws_close()
+  if !account_ref.v.signed_in {
+    caption_ws_state.set("preview")
+  } else {
+    caption_ws_state.set("closed")
+  }
+}
+
+fn auth_clear_local_session() -> Unit {
+  rc_secret_del_str(auth_token_key)
+  account_ref.v = empty_account()
+  account_ver.set(account_ver.untracked() + 1)
+  device_login_ref.v = empty_device_login()
+  device_login_ver.set(device_login_ver.untracked() + 1)
+  seed_demo_library()
+}
+
+fn auth_validate_token(token : String) -> Unit {
+  if token == "" { return }
+  account_ref.v = Account::{ ..account_ref.v, token: token }
+  http_json("GET", "/api/auth/get-session", "", fn(st, body, _tk, _err) {
+    if st >= 200 && st < 300 {
+      match json_of(body) {
+        Some(json::Json::Object(o)) => {
+          match jobj(o, "user") {
+            Some(u) => {
+              account_ref.v = Account::{
+                signed_in: true,
+                user_id: jstr(u, "id", ""),
+                email: jstr(u, "email", ""),
+                name: jstr(u, "name", jstr(u, "email", "Recappi User")),
+                token: current_token(),
+              }
+              account_ver.set(account_ver.untracked() + 1)
+              cloud_load_billing()
+              cloud_refresh_library()
+              return
+            }
+            None => ()
+          }
+        }
+        _ => ()
+      }
+    }
+    if st == 401 {
+      auth_clear_local_session()
+    }
+  })
+}
+
+fn auth_restore_session() -> Unit {
+  let saved = rc_secret_get_str(auth_token_key)
+  if saved != "" {
+    auth_validate_token(saved)
+  }
+}
+
+fn auth_poll_device_login() -> Unit {
+  let dl = device_login_ref.v
+  if !dl.active || dl.device_code == "" { return }
+  let body = "{\"device_code\":\"\{json_esc(dl.device_code)}\"}"
+  http_json("POST", "/api/device-auth/poll", body, fn(st, resp, _tk, _err) {
+    let cur = device_login_ref.v
+    if !cur.active { return }
+    if st >= 200 && st < 300 {
+      match json_of(resp) {
+        Some(json::Json::Object(o)) => {
+          let pstat = ascii_lower(jstr(o, "status", "pending"))
+          if pstat == "authorized" {
+            let tok = jstr(o, "token", "")
+            if tok != "" {
+              let _ = rc_secret_set_str(auth_token_key, tok)
+              let mut uid = ""
+              let mut email = ""
+              let mut name = "Recappi User"
+              match jobj(o, "user") {
+                Some(u) => {
+                  uid = jstr(u, "id", "")
+                  email = jstr(u, "email", "")
+                  name = jstr(u, "name", email)
+                }
+                None => ()
+              }
+              account_ref.v = Account::{ signed_in: true, user_id: uid, email: email, name: name, token: tok }
+              account_ver.set(account_ver.untracked() + 1)
+              device_login_ref.v = empty_device_login()
+              device_login_ver.set(device_login_ver.untracked() + 1)
+              library_banner.set("Signed in as \{email}")
+              cloud_load_billing()
+              cloud_refresh_library()
+              return
+            }
+          } else if pstat == "denied" || pstat == "expired" {
+            device_login_ref.v = DeviceLoginPrompt::{ ..empty_device_login(), status_text: "Sign-in \{pstat}. Please try again." }
+            device_login_ver.set(device_login_ver.untracked() + 1)
+            return
+          } else if pstat == "slow_down" {
+            let next_iv = cur.interval_sec + 3
+            device_login_ref.v = DeviceLoginPrompt::{ ..cur, interval_sec: next_iv }
+            schedule_after_ms((next_iv * 1000).to_double(), fn() { auth_poll_device_login() })
+            return
+          }
+        }
+        _ => ()
+      }
+    }
+    schedule_after_ms((cur.interval_sec * 1000).to_double(), fn() { auth_poll_device_login() })
+  })
+}
+
+fn auth_start_device_login() -> Unit {
+  device_login_ref.v = DeviceLoginPrompt::{
+    active: true,
+    device_code: "",
+    user_code: "...",
+    verify_url: "",
+    interval_sec: 5,
+    status_text: "Contacting Recappi Cloud...",
+  }
+  device_login_ver.set(device_login_ver.untracked() + 1)
+  http_json("POST", "/api/device-auth/start", "{}", fn(st, resp, _tk, err) {
+    if st < 200 || st >= 300 {
+      device_login_ref.v = DeviceLoginPrompt::{
+        ..empty_device_login(),
+        status_text: if err != "" { err } else { "Unable to start device sign-in (HTTP \{st})" },
+      }
+      device_login_ver.set(device_login_ver.untracked() + 1)
+      return
+    }
+    match json_of(resp) {
+      Some(json::Json::Object(o)) => {
+        let dc = jstr(o, "device_code", "")
+        let uc = jstr(o, "user_code", "")
+        let vu = jstr(o, "verification_uri_complete", jstr(o, "verification_uri", ""))
+        let iv = jint(o, "interval", 5)
+        device_login_ref.v = DeviceLoginPrompt::{
+          active: true,
+          device_code: dc,
+          user_code: uc,
+          verify_url: vu,
+          interval_sec: if iv < 2 { 5 } else { iv },
+          status_text: "Confirm code in your browser to finish signing in.",
+        }
+        device_login_ver.set(device_login_ver.untracked() + 1)
+        if vu != "" { rc_open_url_str(vu) }
+        schedule_after_ms((if iv < 2 { 5000.0 } else { (iv * 1000).to_double() }), fn() { auth_poll_device_login() })
+      }
+      _ => {
+        device_login_ref.v = DeviceLoginPrompt::{ ..empty_device_login(), status_text: "Invalid sign-in response." }
+        device_login_ver.set(device_login_ver.untracked() + 1)
+      }
+    }
+  })
+}
+
+fn auth_sign_out() -> Unit {
+  if account_ref.v.signed_in {
+    http_json("POST", "/api/auth/sign-out", "{}", fn(_st, _b, _tk, _err) { () })
+  }
+  auth_clear_local_session()
+}

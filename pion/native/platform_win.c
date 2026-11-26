@@ -2,7 +2,9 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <objbase.h>
 #include <shellapi.h>
+#include <wincrypt.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -376,16 +378,47 @@ int32_t rc_snap_window(int32_t wid, moonbit_bytes_t path) {
   return ok ? 1 : 0;
 }
 
+static void ensure_dirs_for_file(const wchar_t *wpath) {
+  size_t len = wcslen(wpath);
+  wchar_t *tmp = (wchar_t *)malloc(sizeof(wchar_t) * (len + 1));
+  if (!tmp) return;
+  wcscpy(tmp, wpath);
+  for (size_t i = 0; i < len; i++) {
+    if (tmp[i] == L'/' || tmp[i] == L'\\') {
+      wchar_t saved = tmp[i];
+      if (i > 0 && tmp[i - 1] != L':') {
+        tmp[i] = 0;
+        CreateDirectoryW(tmp, NULL);
+        tmp[i] = saved;
+      }
+    }
+  }
+  free(tmp);
+}
+
+static wchar_t *mb_to_wide(moonbit_bytes_t b) {
+  int n = Moonbit_array_length(b);
+  if (n <= 0) {
+    wchar_t *w = (wchar_t *)malloc(sizeof(wchar_t));
+    if (w) w[0] = 0;
+    return w;
+  }
+  char *utf8 = (char *)malloc((size_t)n + 1);
+  if (!utf8) return NULL;
+  memcpy(utf8, b, (size_t)n);
+  utf8[n] = 0;
+  wchar_t *w = rc_wide(utf8);
+  free(utf8);
+  return w;
+}
+
 int32_t rc_write_file(moonbit_bytes_t path, moonbit_bytes_t data) {
   int plen = Moonbit_array_length(path);
   int dlen = Moonbit_array_length(data);
   if (plen <= 0) return 0;
-  char *utf8 = (char *)malloc((size_t)plen + 1);
-  if (!utf8) return 0;
-  memcpy(utf8, path, (size_t)plen);
-  utf8[plen] = 0;
-  wchar_t *wpath = rc_wide(utf8);
-  free(utf8);
+  wchar_t *wpath = mb_to_wide(path);
+  if (!wpath) return 0;
+  ensure_dirs_for_file(wpath);
   FILE *f = _wfopen(wpath, L"wb");
   free(wpath);
   if (!f) return 0;
@@ -431,4 +464,271 @@ double rc_now_ms(void) {
   if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
   QueryPerformanceCounter(&now);
   return (double)now.QuadPart * 1000.0 / (double)freq.QuadPart;
+}
+
+int64_t rc_epoch_ms(void) {
+  FILETIME ft;
+  GetSystemTimeAsFileTime(&ft);
+  ULARGE_INTEGER u;
+  u.LowPart = ft.dwLowDateTime;
+  u.HighPart = ft.dwHighDateTime;
+  return (int64_t)((u.QuadPart - 116444736000000000ULL) / 10000ULL);
+}
+
+moonbit_bytes_t rc_uuid(void) {
+  GUID g;
+  if (CoCreateGuid(&g) != S_OK) {
+    memset(&g, 0, sizeof g);
+  }
+  char buf[40];
+  snprintf(buf, sizeof buf, "%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+           (unsigned long)g.Data1, (unsigned)g.Data2, (unsigned)g.Data3,
+           g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3],
+           g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]);
+  return rc_text(buf);
+}
+
+static void get_data_dir_wide(wchar_t *out, size_t cap) {
+  wchar_t base[MAX_PATH] = {0};
+  DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) {
+    GetTempPathW(MAX_PATH, base);
+  }
+  _snwprintf(out, cap - 1, L"%ls\\Recappi Mini", base);
+  out[cap - 1] = 0;
+  CreateDirectoryW(out, NULL);
+}
+
+moonbit_bytes_t rc_data_dir(void) {
+  wchar_t dir[MAX_PATH * 2];
+  get_data_dir_wide(dir, MAX_PATH * 2);
+  return rc_utf8(dir);
+}
+
+moonbit_bytes_t rc_read_file(moonbit_bytes_t path) {
+  wchar_t *wpath = mb_to_wide(path);
+  if (!wpath || !wpath[0]) { free(wpath); return moonbit_make_bytes(0, 0); }
+  FILE *f = _wfopen(wpath, L"rb");
+  free(wpath);
+  if (!f) return moonbit_make_bytes(0, 0);
+  _fseeki64(f, 0, SEEK_END);
+  int64_t sz = _ftelli64(f);
+  _fseeki64(f, 0, SEEK_SET);
+  if (sz <= 0 || sz > 64LL * 1024 * 1024) {
+    fclose(f);
+    return moonbit_make_bytes(0, 0);
+  }
+  moonbit_bytes_t out = moonbit_make_bytes((int32_t)sz, 0);
+  size_t got = fread(out, 1, (size_t)sz, f);
+  fclose(f);
+  if ((int64_t)got != sz) {
+    moonbit_decref(out);
+    return moonbit_make_bytes(0, 0);
+  }
+  return out;
+}
+
+static int delete_recursive_wide(const wchar_t *wpath) {
+  DWORD attr = GetFileAttributesW(wpath);
+  if (attr == INVALID_FILE_ATTRIBUTES) return 0;
+  if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+    return DeleteFileW(wpath) ? 1 : 0;
+  }
+  size_t len = wcslen(wpath);
+  wchar_t *pat = (wchar_t *)malloc(sizeof(wchar_t) * (len + 4));
+  if (!pat) return 0;
+  _snwprintf(pat, len + 3, L"%ls\\*", wpath);
+  pat[len + 2] = 0;
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW(pat, &fd);
+  free(pat);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+      size_t clen = len + wcslen(fd.cFileName) + 2;
+      wchar_t *child = (wchar_t *)malloc(sizeof(wchar_t) * clen);
+      if (child) {
+        _snwprintf(child, clen, L"%ls\\%ls", wpath, fd.cFileName);
+        delete_recursive_wide(child);
+        free(child);
+      }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+  }
+  return RemoveDirectoryW(wpath) ? 1 : 0;
+}
+
+int32_t rc_delete_file(moonbit_bytes_t path) {
+  wchar_t *wpath = mb_to_wide(path);
+  if (!wpath || !wpath[0]) { free(wpath); return 0; }
+  int ok = delete_recursive_wide(wpath);
+  free(wpath);
+  return ok;
+}
+
+moonbit_bytes_t rc_list_dir(moonbit_bytes_t path) {
+  wchar_t *wpath = mb_to_wide(path);
+  if (!wpath || !wpath[0]) { free(wpath); return moonbit_make_bytes(0, 0); }
+  size_t len = wcslen(wpath);
+  wchar_t *pat = (wchar_t *)malloc(sizeof(wchar_t) * (len + 4));
+  if (!pat) { free(wpath); return moonbit_make_bytes(0, 0); }
+  _snwprintf(pat, len + 3, L"%ls\\*", wpath);
+  pat[len + 2] = 0;
+  free(wpath);
+
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW(pat, &fd);
+  free(pat);
+  if (h == INVALID_HANDLE_VALUE) return moonbit_make_bytes(0, 0);
+
+  size_t cap = 256, out_len = 0;
+  char *buf = (char *)malloc(cap);
+  if (!buf) { FindClose(h); return moonbit_make_bytes(0, 0); }
+  int count = 0;
+  do {
+    if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+    int n = WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, NULL, 0, NULL, NULL);
+    if (n <= 1) continue;
+    while (out_len + (size_t)n + 2 > cap) {
+      cap *= 2;
+      buf = (char *)realloc(buf, cap);
+    }
+    if (count > 0) buf[out_len++] = '\n';
+    WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, buf + out_len, n, NULL, NULL);
+    out_len += (size_t)(n - 1);
+    count++;
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+
+  moonbit_bytes_t res = rc_bytes(buf, out_len);
+  free(buf);
+  return res;
+}
+
+int64_t rc_file_size(moonbit_bytes_t path) {
+  wchar_t *wpath = mb_to_wide(path);
+  if (!wpath || !wpath[0]) { free(wpath); return -1; }
+  WIN32_FILE_ATTRIBUTE_DATA fad;
+  int ok = GetFileAttributesExW(wpath, GetFileExInfoStandard, &fad);
+  free(wpath);
+  if (!ok) return -1;
+  ULARGE_INTEGER u;
+  u.LowPart = fad.nFileSizeLow;
+  u.HighPart = fad.nFileSizeHigh;
+  return (int64_t)u.QuadPart;
+}
+
+void rc_open_url(moonbit_bytes_t url) {
+  if (is_headless()) return;
+  wchar_t *wu = mb_to_wide(url);
+  if (wu && wu[0]) ShellExecuteW(NULL, L"open", wu, NULL, NULL, SW_SHOWNORMAL);
+  free(wu);
+}
+
+void rc_reveal_path(moonbit_bytes_t path) {
+  if (is_headless()) return;
+  wchar_t *wp = mb_to_wide(path);
+  if (wp && wp[0]) {
+    size_t len = wcslen(wp) + 16;
+    wchar_t *arg = (wchar_t *)malloc(sizeof(wchar_t) * len);
+    if (arg) {
+      _snwprintf(arg, len, L"/select,\"%ls\"", wp);
+      ShellExecuteW(NULL, L"open", L"explorer.exe", arg, NULL, SW_SHOWNORMAL);
+      free(arg);
+    }
+  }
+  free(wp);
+}
+
+void rc_copy_text(moonbit_bytes_t text) {
+  if (is_headless()) return;
+  wchar_t *wt = mb_to_wide(text);
+  if (!wt) return;
+  size_t bytes = (wcslen(wt) + 1) * sizeof(wchar_t);
+  if (OpenClipboard(NULL)) {
+    EmptyClipboard();
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (hg) {
+      void *dst = GlobalLock(hg);
+      if (dst) {
+        memcpy(dst, wt, bytes);
+        GlobalUnlock(hg);
+        SetClipboardData(CF_UNICODETEXT, hg);
+      } else {
+        GlobalFree(hg);
+      }
+    }
+    CloseClipboard();
+  }
+  free(wt);
+}
+
+static void secret_path_wide(moonbit_bytes_t key, wchar_t *out, size_t cap) {
+  wchar_t dir[MAX_PATH * 2];
+  get_data_dir_wide(dir, MAX_PATH * 2);
+  wchar_t sdir[MAX_PATH * 2];
+  _snwprintf(sdir, MAX_PATH * 2 - 1, L"%ls\\pion-secrets", dir);
+  sdir[MAX_PATH * 2 - 1] = 0;
+  CreateDirectoryW(sdir, NULL);
+  wchar_t *wk = mb_to_wide(key);
+  if (wk) {
+    for (wchar_t *p = wk; *p; p++) {
+      if (*p == L'\\' || *p == L'/' || *p == L':' || *p == L'*' || *p == L'?' || *p == L'"') *p = L'_';
+    }
+  }
+  _snwprintf(out, cap - 1, L"%ls\\%ls.dpapi", sdir, (wk && wk[0]) ? wk : L"default");
+  out[cap - 1] = 0;
+  free(wk);
+}
+
+moonbit_bytes_t rc_secret_get(moonbit_bytes_t key) {
+  if (is_headless()) return moonbit_make_bytes(0, 0);
+  wchar_t sp[MAX_PATH * 2];
+  secret_path_wide(key, sp, MAX_PATH * 2);
+  FILE *f = _wfopen(sp, L"rb");
+  if (!f) return moonbit_make_bytes(0, 0);
+  fseek(f, 0, SEEK_END);
+  long sz = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (sz <= 0 || sz > 1024 * 1024) { fclose(f); return moonbit_make_bytes(0, 0); }
+  BYTE *raw = (BYTE *)malloc((size_t)sz);
+  if (!raw) { fclose(f); return moonbit_make_bytes(0, 0); }
+  fread(raw, 1, (size_t)sz, f);
+  fclose(f);
+
+  DATA_BLOB in_b = {(DWORD)sz, raw};
+  DATA_BLOB out_b = {0, NULL};
+  moonbit_bytes_t res = moonbit_make_bytes(0, 0);
+  if (CryptUnprotectData(&in_b, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out_b)) {
+    res = rc_bytes(out_b.pbData, out_b.cbData);
+    LocalFree(out_b.pbData);
+  }
+  free(raw);
+  return res;
+}
+
+int32_t rc_secret_set(moonbit_bytes_t key, moonbit_bytes_t val) {
+  if (is_headless()) return 1;
+  wchar_t sp[MAX_PATH * 2];
+  secret_path_wide(key, sp, MAX_PATH * 2);
+  DATA_BLOB in_b = {(DWORD)Moonbit_array_length(val), (BYTE *)val};
+  DATA_BLOB out_b = {0, NULL};
+  if (!CryptProtectData(&in_b, L"Recappi", NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out_b)) {
+    return 0;
+  }
+  FILE *f = _wfopen(sp, L"wb");
+  int ok = 0;
+  if (f) {
+    ok = (fwrite(out_b.pbData, 1, out_b.cbData, f) == out_b.cbData) ? 1 : 0;
+    fclose(f);
+  }
+  LocalFree(out_b.pbData);
+  return ok;
+}
+
+void rc_secret_del(moonbit_bytes_t key) {
+  if (is_headless()) return;
+  wchar_t sp[MAX_PATH * 2];
+  secret_path_wide(key, sp, MAX_PATH * 2);
+  DeleteFileW(sp);
 }

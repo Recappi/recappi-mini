@@ -1,0 +1,105 @@
+import "json"
+
+fn local_recordings_root() -> String {
+  "\{rc_data_dir_text()}/Recordings"
+}
+
+fn local_session_dir(local_id : String) -> String {
+  "\{local_recordings_root()}/\{local_id}"
+}
+
+fn local_audio_path(local_id : String) -> String {
+  "\{local_session_dir(local_id)}/audio.wav"
+}
+
+fn local_session_json_path(local_id : String) -> String {
+  "\{local_session_dir(local_id)}/desktop-session.json"
+}
+
+fn local_audio_cache_path(cloud_id : String) -> String {
+  "\{rc_data_dir_text()}/Cache/\{cloud_id}.audio"
+}
+
+fn save_local_recording(item : RecordingItem) -> Bool {
+  let lid = if item.local_id != "" { item.local_id } else { item.id }
+  if lid == "" { return false }
+  let json = "{" +
+    "\"id\":\"\{json_esc(lid)}\"," +
+    "\"cloudId\":\"\{json_esc(item.cloud_id)}\"," +
+    "\"title\":\"\{json_esc(item.title)}\"," +
+    "\"status\":\"\{json_esc(item.status)}\"," +
+    "\"durationMs\":\{item.duration_ms}," +
+    "\"createdAt\":\"\{json_esc(item.created_at)}\"," +
+    "\"audioPath\":\"\{json_esc(item.audio_path)}\"," +
+    "\"uploadStage\":\"\{json_esc(item.upload_stage)}\"" +
+    "}"
+  rc_write_file_text(local_session_json_path(lid), json)
+}
+
+fn load_local_recordings() -> Array[RecordingItem] {
+  let root = local_recordings_root()
+  let dirs = rc_list_dir_entries(root)
+  let out : Array[RecordingItem] = []
+  let mut i = dirs.length() - 1
+  while i >= 0 {
+    let lid = dirs[i]
+    let meta = rc_read_file_text(local_session_json_path(lid))
+    let wav = local_audio_path(lid)
+    let wav_sz = rc_file_size_path(wav)
+    if meta != "" {
+      match json_of(meta) {
+        Some(json::Json::Object(o)) => {
+          let cloud_id = jstr(o, "cloudId", "")
+          let title = jstr(o, "title", "Local Recording")
+          let status = jstr(o, "status", "local")
+          let dur = jint(o, "durationMs", 0)
+          let created = jstr(o, "createdAt", "")
+          let ap = jstr(o, "audioPath", wav)
+          out.push(RecordingItem::{
+            id: if cloud_id != "" { cloud_id } else { lid },
+            local_id: lid,
+            cloud_id: cloud_id,
+            title: title,
+            status: status,
+            duration_ms: if dur > 0 { dur } else if wav_sz > 44L { ((wav_sz - 44L) / 96L).to_int() } else { 0 },
+            created_at: created,
+            created_label: format_short_date(created),
+            audio_path: ap,
+            is_local: true,
+            upload_stage: jstr(o, "uploadStage", ""),
+            upload_progress: 0.0,
+            error: "",
+          })
+        }
+        _ => ()
+      }
+    } else if wav_sz > 44L {
+      // Recover an interrupted local recording that has audio.wav but no session JSON yet.
+      let est_ms = ((wav_sz - 44L) / 96L).to_int()
+      let item = RecordingItem::{
+        id: lid,
+        local_id: lid,
+        cloud_id: "",
+        title: "Recovered Recording",
+        status: "local",
+        duration_ms: est_ms,
+        created_at: "",
+        created_label: "Recovered",
+        audio_path: wav,
+        is_local: true,
+        upload_stage: "",
+        upload_progress: 0.0,
+        error: "",
+      }
+      let _ = save_local_recording(item)
+      out.push(item)
+    }
+    i -= 1
+  }
+  out
+}
+
+fn delete_local_recording(local_id : String) -> Bool {
+  if local_id == "" { return false }
+  rc_delete_file_path(local_session_dir(local_id))
+}

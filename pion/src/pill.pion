@@ -220,8 +220,96 @@ pub fn build_pill_content(root : view::View) -> Unit {
             })
           },
         )
+
         shell.show(
-          fn() { !is_recording.get() },
+          fn() { !is_recording.get() && pill_stage.get() == "uploading" },
+          fn(up) {
+            let _ = up.gap(view::Live::Is(6.0))
+            let _ = up.box(fn(row) {
+              let _ = row
+              .row(view::Live::Is(true))
+              .gap(view::Live::Is(8.0))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              build_brand_tile(row, fn() { focus_main_window() })
+              let _ = row.box(fn(lbl) {
+                let _ = lbl
+                .grow(view::Live::Is(1.0))
+                .words(
+                  view::Live::By(fn() { pill_status_text.get() }),
+                  look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 600, line: 16.0, wrap: false },
+                )
+                .ink(view::Live::By(fn() { glass_ink_primary() }))
+              })
+              let _ = row.box(fn(pct) {
+                let _ = pct
+                .words(
+                  view::Live::By(fn() { format_pct(pill_progress.get()) }),
+                  look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 600, line: 15.0, wrap: false },
+                )
+                .ink(view::Live::By(fn() { accent_green() }))
+              })
+            })
+            let _ = lg::liquid_progress_bar_node(
+              up,
+              fn() { Some(pill_progress.get()) },
+              tint=0x34D399FFL,
+              height=5.0,
+            )
+          },
+        )
+
+        shell.show(
+          fn() { !is_recording.get() && pill_stage.get() == "done" },
+          fn(dn) {
+            let _ = dn
+            .row(view::Live::Is(true))
+            .gap(view::Live::Is(8.0))
+            .height(view::Live::Is(Some(28.0)))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+
+            build_brand_tile(dn, fn() { focus_main_window() })
+            let _ = dn.box(fn(lbl) {
+              let _ = lbl
+              .grow(view::Live::Is(1.0))
+              .words(
+                view::Live::By(fn() {
+                  let s = pill_status_text.get()
+                  if s == "" { "Recording Ready" } else { s }
+                }),
+                look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 600, line: 16.0, wrap: false },
+              )
+              .ink(view::Live::By(fn() { accent_green() }))
+            })
+            let _ = dn.box(fn(open_btn) {
+              let _ = open_btn
+              .height(view::Live::Is(Some(28.0)))
+              .padding(view::Live::Is((10.0, 0.0, 10.0, 0.0)))
+              .radius(view::Live::Is(14.0))
+              .shrink(view::Live::Is(0.0))
+              .lines_up(view::Live::Is(Some(view::Along::Middle)))
+              .lies_along(view::Live::Is(view::Lies::Middle))
+              .presses(view::Live::Is(true))
+              .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+              .ground(view::Live::By(fn() { accent_green() }))
+              .on_press(fn() {
+                pill_stage.set("idle")
+                focus_main_window()
+                if pill_visible.untracked() { place_pill() }
+              })
+              let _ = open_btn.box(fn(t) {
+                let _ = t
+                .words(
+                  view::Live::Is("Open"),
+                  look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 600, line: 16.0, wrap: false },
+                )
+                .ink(view::Live::Is(0xFFFFFFFFL))
+              })
+            })
+          },
+        )
+
+        shell.show(
+          fn() { !is_recording.get() && pill_stage.get() != "uploading" && pill_stage.get() != "done" },
           fn(idle) {
             let _ = idle
             .row(view::Live::Is(true))

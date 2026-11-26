@@ -57,7 +57,7 @@ fn build_caption_row(parent : view::View, line : CaptionLine, compact : Bool) ->
       .ink(view::Live::By(fn() { glass_ink_primary() }))
     })
 
-    if !compact {
+    if !compact && line.translated != "" {
       let _ = item.box(fn(tr) {
         let _ = tr
         .words(
@@ -108,7 +108,8 @@ pub fn build_caption_content(root : view::View) -> Unit {
             .radius(view::Live::Is(3.5))
             .shrink(view::Live::Is(0.0))
             .ground(view::Live::By(fn() {
-              if is_recording.get() { accent_green() } else { glass_ink_tertiary() }
+              let ws = caption_ws_state.get()
+              if ws == "live" || is_recording.get() { accent_green() } else { glass_ink_tertiary() }
             }))
           })
 
@@ -117,10 +118,18 @@ pub fn build_caption_content(root : view::View) -> Unit {
             .grow(view::Live::Is(1.0))
             .words(
               view::Live::By(fn() {
-                if is_recording.get() {
-                  "Live Captions · EN → 中文 · RMS \{format_pct(audio_rms.get())}"
+                let ws = caption_ws_state.get()
+                let src = caption_src_lang.get()
+                let tgt = caption_tgt_lang.get()
+                let pair = if tgt == "" { src } else { "\{src} → \{tgt}" }
+                if ws == "live" {
+                  "Live Captions · \{pair} · Realtime WS · RMS \{format_pct(audio_rms.get())}"
+                } else if ws == "connecting" {
+                  "Live Captions · Connecting (\{pair})..."
+                } else if is_recording.get() {
+                  "Live Captions · \{pair} · Recording · RMS \{format_pct(audio_rms.get())}"
                 } else {
-                  "Live Captions · Ready (Pion/Invar Floating Overlay)"
+                  "Live Captions · \{pair} · Ready"
                 }
               }),
               look=view::WordsLook::{ ..view::words_plain, size: 11.5, weight: 600, line: 16.0, wrap: false },
@@ -160,25 +169,20 @@ pub fn build_caption_content(root : view::View) -> Unit {
 
         let _ = ui::scroll_box(shell, fn(body) {
           let _ = body.gap(view::Live::Is(6.0))
-          body.show(
-            fn() { caption_compact.get() },
-            fn(c) {
-              let lines = caption_lines.v
-              if lines.length() > 0 {
-                build_caption_row(c, lines[lines.length() - 1], true)
+          body.each(
+            fn() {
+              let _ = caption_ver.get()
+              let cmp = caption_compact.get()
+              let all = caption_lines.v
+              if cmp && all.length() > 0 {
+                [all[all.length() - 1]]
+              } else {
+                all
               }
             },
-          )
-          body.show(
-            fn() { !caption_compact.get() },
-            fn(exp) {
-              let _ = exp.gap(view::Live::Is(6.0))
-              let lines = caption_lines.v
-              let mut i = 0
-              while i < lines.length() {
-                build_caption_row(exp, lines[i], false)
-                i += 1
-              }
+            fn(line) { "\{line.id}:\{line.source.length()}:\{line.translated.length()}:\{line.live}:\{caption_compact.get()}" },
+            fn(slot, line_sig) {
+              build_caption_row(slot, line_sig.untracked(), caption_compact.untracked())
             },
           )
         })

@@ -1,20 +1,55 @@
 import "lg"
 import "signals"
-
-pub struct CaptionLine {
-  pub speaker : String
-  pub source : String
-  pub translated : String
-  pub time : String
-  pub live : Bool
-}
+import "ui"
+import "view"
 
 let app_dark : signals::Signal[Bool] = signals::signal(true)
 let tray_ready : signals::Signal[Bool] = signals::signal(false)
 let platform_os : signals::Signal[String] = signals::signal("Desktop")
 let platform_arch : signals::Signal[String] = signals::signal("native")
 
+let account_ref : signals::Ref[Account] = signals::ref_new(empty_account())
+let account_ver : signals::Signal[Int] = signals::signal(0)
+
+let device_login_ref : signals::Ref[DeviceLoginPrompt] = signals::ref_new(empty_device_login())
+let device_login_ver : signals::Signal[Int] = signals::signal(0)
+
+let billing_ref : signals::Ref[BillingInfo] = signals::ref_new(default_billing())
+let billing_ver : signals::Signal[Int] = signals::signal(0)
+
+let recordings_ref : signals::Ref[Array[RecordingItem]] = signals::ref_new([])
+let recordings_ver : signals::Signal[Int] = signals::signal(0)
+let search_field : ui::Field = ui::Field::new()
+let selected_id : signals::Signal[String] = signals::signal("")
+let active_tab : signals::Signal[Int] = signals::signal(0)
+let library_loading : signals::Signal[Bool] = signals::signal(false)
+let library_banner : signals::Signal[String] = signals::signal("")
+
+let detail_ref : signals::Ref[TranscriptDetail] = signals::ref_new(empty_detail(""))
+let detail_ver : signals::Signal[Int] = signals::signal(0)
+let detail_loading : signals::Signal[Bool] = signals::signal(false)
+
+let ask_messages_ref : signals::Ref[Array[AskMessage]] = signals::ref_new([])
+let ask_suggestions_ref : signals::Ref[Array[String]] = signals::ref_new([])
+let ask_ver : signals::Signal[Int] = signals::signal(0)
+let ask_field : ui::Field = ui::Field::new()
+let ask_streaming : signals::Signal[Bool] = signals::signal(false)
+
+let play_rec_id : signals::Signal[String] = signals::signal("")
+let play_playing : signals::Signal[Bool] = signals::signal(false)
+let play_pos_ms : signals::Signal[Int] = signals::signal(0)
+let play_dur_ms : signals::Signal[Int] = signals::signal(1680000)
+let play_rate : signals::Signal[Double] = signals::signal(1.0)
+let play_peaks_ref : signals::Ref[Array[Double]] = signals::ref_new([])
+let play_peaks_ver : signals::Signal[Int] = signals::signal(0)
+
 let is_recording : signals::Signal[Bool] = signals::signal(false)
+let active_local_id : signals::Ref[String] = signals::ref_new("")
+let active_wav_path : signals::Ref[String] = signals::ref_new("")
+let pill_stage : signals::Signal[String] = signals::signal("idle")
+let pill_progress : signals::Signal[Double] = signals::signal(0.0)
+let pill_status_text : signals::Signal[String] = signals::signal("")
+
 let audio_source_mode : signals::Signal[Int] = signals::signal(0)
 let audio_backend : signals::Signal[String] = signals::signal("Idle")
 let audio_error : signals::Signal[String] = signals::signal("")
@@ -37,8 +72,12 @@ let pill_visible : signals::Signal[Bool] = signals::signal(false)
 let caption_wid : signals::Ref[Int] = signals::ref_new(0)
 let caption_visible : signals::Signal[Bool] = signals::signal(false)
 let caption_compact : signals::Signal[Bool] = signals::signal(false)
+let caption_ws_state : signals::Signal[String] = signals::signal("preview")
+let caption_src_lang : signals::Signal[String] = signals::signal("en")
+let caption_tgt_lang : signals::Signal[String] = signals::signal("zh")
 let caption_lines : signals::Ref[Array[CaptionLine]] = signals::ref_new([
   CaptionLine::{
+    id: "demo-1",
     speaker: "System Audio",
     source: "Let's walk through the cross-platform Pion and Invar architecture for macOS and Windows.",
     translated: "我们先过一遍 macOS 和 Windows 共享的 Pion + Invar 跨端架构。",
@@ -46,6 +85,7 @@ let caption_lines : signals::Ref[Array[CaptionLine]] = signals::ref_new([
     live: false,
   },
   CaptionLine::{
+    id: "demo-2",
     speaker: "You",
     source: "The floating pill stays non-activating and excluded from screen sharing on both platforms.",
     translated: "悬浮录音胶囊在双端都保持不抢焦点，并且自动排除出屏幕共享画面。",
@@ -53,15 +93,265 @@ let caption_lines : signals::Ref[Array[CaptionLine]] = signals::ref_new([
     live: false,
   },
   CaptionLine::{
+    id: "demo-3",
     speaker: "System Audio",
-    source: "CoreAudio Process Tap and WASAPI Loopback feed live RMS levels straight into the waveform.",
-    translated: "CoreAudio Process Tap 与 WASAPI Loopback 实时把电平回调进波形条。",
+    source: "CoreAudio Process Tap and WASAPI Loopback feed 24kHz PCM straight into Realtime captions.",
+    translated: "CoreAudio Process Tap 与 WASAPI Loopback 实时把 24kHz PCM 音频流推入实时字幕。",
     time: "00:31",
     live: true,
   },
 ])
+let caption_ver : signals::Signal[Int] = signals::signal(0)
 
-let selected_recording_idx : signals::Signal[Int] = signals::signal(0)
+let main_root_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+
+fn default_demo_peaks() -> Array[Double] {
+  [
+    0.16, 0.28, 0.44, 0.36, 0.62, 0.78, 0.54, 0.40,
+    0.72, 0.88, 0.66, 0.48, 0.58, 0.34, 0.24, 0.46,
+    0.68, 0.84, 0.92, 0.70, 0.52, 0.38, 0.64, 0.76,
+    0.60, 0.42, 0.30, 0.50, 0.74, 0.86, 0.68, 0.44,
+    0.32, 0.56, 0.80, 0.94, 0.72, 0.58, 0.46, 0.36,
+    0.62, 0.78, 0.54, 0.40, 0.26, 0.48, 0.70, 0.82,
+    0.64, 0.42, 0.34, 0.58, 0.76, 0.88, 0.60, 0.46,
+    0.38, 0.52, 0.66, 0.44, 0.30, 0.22, 0.18, 0.14,
+  ]
+}
+
+fn demo_detail_for(rec_id : String) -> TranscriptDetail {
+  if rec_id == "demo-2" {
+    TranscriptDetail::{
+      recording_id: "demo-2",
+      status: "ready",
+      tldr: "Aligned CoreAudio Process Tap (macOS 14.2+) and WASAPI Loopback + Capture (Windows 11) onto a single 48kHz PCM16 WAV writer and 24kHz Realtime WS feeder.",
+      summary_markdown: "",
+      sections: [
+        SummarySection::{
+          title: "Key Points",
+          items: [
+            "Silent render client keeps Windows WASAPI loopback producing continuous packets during silence.",
+            "Linear resampler normalizes 44.1kHz / 48kHz / 96kHz system mix formats into 48kHz mono PCM16.",
+            "Headless test guard prevents macOS TCC microphone prompts in CI environments.",
+          ],
+        },
+        SummarySection::{
+          title: "Action Items",
+          items: [
+            "Verify real WAV recording + Media Foundation peak extraction on pengx17.",
+            "Run side-by-side macOS Metal and Windows D3D11 visual verification.",
+          ],
+        },
+      ],
+      segments: [
+        TranscriptSegment::{ id: "s1", start_ms: 12000, end_ms: 28000, speaker: "Alex", text: "On Windows 11 our test rig runs at 96kHz shared mix format, so resampling before WAV write is essential." },
+        TranscriptSegment::{ id: "s2", start_ms: 31000, end_ms: 52000, speaker: "You", text: "Agreed. We resample both CoreAudio Tap and WASAPI straight to 48kHz mono and decimate 2:1 for the 24kHz live caption WebSocket." },
+      ],
+    }
+  } else {
+    TranscriptDetail::{
+      recording_id: rec_id,
+      status: "ready",
+      tldr: "Confirmed moving Recappi Mini macOS & Windows onto a unified Pion + Invar core: shared Cloud REST/SSE/WS client, local WAV catalog, and Liquid Glass library + floating overlays under 7 MB.",
+      summary_markdown: "",
+      sections: [
+        SummarySection::{
+          title: "Key Points",
+          items: [
+            "One Pion codebase drives macOS Metal and Windows D3D11 with zero .NET / WinUI 3 runtime overhead.",
+            "Device Login, multipart slice upload, Ask AI SSE streaming, and Realtime captions mirror Recappi.Core 1:1.",
+            "Non-activating floating pill and bilingual captions stay excluded from screen sharing on both OSes.",
+          ],
+        },
+        SummarySection::{
+          title: "Decisions",
+          items: [
+            "Keep native OS adapters strictly under pion/native/ (NSURLSession / WinHTTP, AVAudioPlayer / Media Foundation, Keychain / DPAPI).",
+            "Enforce Invar lg::assert_apple_ui (zero nested glass, concentric corner ladder, zero scroll faults) in CI.",
+          ],
+        },
+        SummarySection::{
+          title: "Action Items",
+          items: [
+            "Complete Phase 1 Library UI, playback waveform scrubber, and Ask AI streaming tab.",
+            "Run real HTTPS probe to recordmeet.ing and WAV peak extraction smoke test on both mini and pengx17.",
+          ],
+        },
+      ],
+      segments: [
+        TranscriptSegment::{ id: "s1", start_ms: 8000, end_ms: 24000, speaker: "You", text: "Phase 0 proved the single-binary footprint: 4.9 MB on macOS arm64 and 6.77 MB on Windows x64." },
+        TranscriptSegment::{ id: "s2", start_ms: 25000, end_ms: 48000, speaker: "Maya", text: "If we port CloudClient, Device Login, multipart upload, and Ask AI SSE into Pion, both platforms stay permanently in feature parity." },
+        TranscriptSegment::{ id: "s3", start_ms: 49000, end_ms: 73000, speaker: "You", text: "Exactly. And every UI screen — SplitShell library, 64-bar waveform player, floating pill, and live captions — shares one audited tree." },
+        TranscriptSegment::{ id: "s4", start_ms: 75000, end_ms: 98000, speaker: "Maya", text: "Let's keep Keychain on macOS and DPAPI on Windows for the bearer token so sign-in feels completely native." },
+      ],
+    }
+  }
+}
+
+fn demo_ask_messages() -> Array[AskMessage] {
+  [
+    AskMessage::{
+      id: "m1",
+      role: "user",
+      text: "What did we decide about native OS dependencies vs shared Pion code?",
+      citations: [],
+    },
+    AskMessage::{
+      id: "m2",
+      role: "assistant",
+      text: "All business logic — Device Login, cloud catalog sync, resumable multipart upload, transcript parsing, Ask AI SSE, and Realtime caption reduction — lives in shared Pion (`pion/src/`). Native files under `pion/native/` are restricted to OS boundaries: CoreAudio/WASAPI capture, NSURLSession/WinHTTP TLS, AVAudioPlayer/Media Foundation playback, and Keychain/DPAPI secrets.",
+      citations: [
+        AskCitation::{ label: "00:25", start_ms: 25000, snippet: "port CloudClient, Device Login, multipart upload, and Ask AI SSE into Pion" },
+        AskCitation::{ label: "01:15", start_ms: 75000, snippet: "keep Keychain on macOS and DPAPI on Windows for the bearer token" },
+      ],
+    },
+  ]
+}
+
+fn demo_ask_suggestions() -> Array[String] {
+  [
+    "List action items",
+    "Compare macOS vs Windows audio",
+    "Key Phase 2 risks",
+  ]
+}
+
+fn seed_demo_library() -> Unit {
+  let demo_items : Array[RecordingItem] = [
+    RecordingItem::{
+      id: "demo-1",
+      local_id: "",
+      cloud_id: "demo-1",
+      title: "Pion / Invar Cross-Platform Architecture Sync",
+      status: "ready",
+      duration_ms: 1680000,
+      created_at: "2026-11-26T14:30:00Z",
+      created_label: "Today · 14:30",
+      audio_path: "",
+      is_local: false,
+      upload_stage: "",
+      upload_progress: 0.0,
+      error: "",
+    },
+    RecordingItem::{
+      id: "demo-2",
+      local_id: "",
+      cloud_id: "demo-2",
+      title: "CoreAudio Tap + WASAPI Loopback Parity",
+      status: "ready",
+      duration_ms: 2520000,
+      created_at: "2026-11-25T11:15:00Z",
+      created_label: "Yesterday · 11:15",
+      audio_path: "",
+      is_local: false,
+      upload_stage: "",
+      upload_progress: 0.0,
+      error: "",
+    },
+    RecordingItem::{
+      id: "demo-3",
+      local_id: "demo-local-3",
+      cloud_id: "",
+      title: "Q4 Desktop Design Review (Local WAV)",
+      status: "local",
+      duration_ms: 1140000,
+      created_at: "2026-11-24T16:00:00Z",
+      created_label: "11-24 16:00",
+      audio_path: "",
+      is_local: true,
+      upload_stage: "",
+      upload_progress: 0.0,
+      error: "",
+    },
+  ]
+  recordings_ref.v = demo_items
+  recordings_ver.set(recordings_ver.untracked() + 1)
+  selected_id.set("demo-1")
+  detail_ref.v = demo_detail_for("demo-1")
+  detail_ver.set(detail_ver.untracked() + 1)
+  ask_messages_ref.v = demo_ask_messages()
+  ask_suggestions_ref.v = demo_ask_suggestions()
+  ask_ver.set(ask_ver.untracked() + 1)
+  play_rec_id.set("demo-1")
+  play_pos_ms.set(420000)
+  play_dur_ms.set(1680000)
+  play_peaks_ref.v = default_demo_peaks()
+  play_peaks_ver.set(play_peaks_ver.untracked() + 1)
+  billing_ref.v = BillingInfo::{ plan_name: "Pro Preview", used_minutes: 48.0, limit_minutes: 300.0, unlimited: false }
+  billing_ver.set(billing_ver.untracked() + 1)
+}
+
+fn find_recording_by_id(id : String) -> Option[RecordingItem] {
+  let arr = recordings_ref.v
+  let mut i = 0
+  while i < arr.length() {
+    if arr[i].id == id || (arr[i].local_id != "" && arr[i].local_id == id) {
+      return Some(arr[i])
+    }
+    i += 1
+  }
+  None
+}
+
+fn selected_recording() -> Option[RecordingItem] {
+  let id = selected_id.untracked()
+  match find_recording_by_id(id) {
+    Some(r) => Some(r)
+    None => if recordings_ref.v.length() > 0 { Some(recordings_ref.v[0]) } else { None }
+  }
+}
+
+fn upsert_recording(item : RecordingItem) -> Unit {
+  let cur = recordings_ref.v
+  let out : Array[RecordingItem] = []
+  let mut replaced = false
+  let mut i = 0
+  while i < cur.length() {
+    let it = cur[i]
+    let same = (item.id != "" && it.id == item.id) || (item.local_id != "" && it.local_id == item.local_id)
+    if same {
+      out.push(item)
+      replaced = true
+    } else {
+      out.push(it)
+    }
+    i += 1
+  }
+  if !replaced {
+    let prep : Array[RecordingItem] = [item]
+    let mut k = 0
+    while k < out.length() {
+      prep.push(out[k])
+      k += 1
+    }
+    recordings_ref.v = prep
+  } else {
+    recordings_ref.v = out
+  }
+  recordings_ver.set(recordings_ver.untracked() + 1)
+}
+
+fn remove_recording_from_list(id : String) -> Unit {
+  let cur = recordings_ref.v
+  let out : Array[RecordingItem] = []
+  let mut i = 0
+  while i < cur.length() {
+    if cur[i].id != id && cur[i].local_id != id {
+      out.push(cur[i])
+    }
+    i += 1
+  }
+  recordings_ref.v = out
+  recordings_ver.set(recordings_ver.untracked() + 1)
+  if selected_id.untracked() == id {
+    if out.length() > 0 {
+      select_recording_id(out[0].id)
+    } else {
+      selected_id.set("")
+      detail_ref.v = empty_detail("")
+      detail_ver.set(detail_ver.untracked() + 1)
+    }
+  }
+}
 
 fn accent_green() -> Int64 {
   if lg::is_dark() { 0x34D399FFL } else { 0x047857FFL }
@@ -124,9 +414,30 @@ fn cycle_audio_source() -> Unit {
   let next = (audio_source_mode.untracked() + 1) % 3
   audio_source_mode.set(next)
   if is_recording.untracked() {
-    let _ = rc_audio_start(next)
+    let ws_on = caption_ws_state.untracked() == "live"
+    let tr_on = caption_tgt_lang.untracked() != ""
+    let _ = rc_audio_start_wav_path(next, active_wav_path.v, ws_on, tr_on)
   }
   sync_tray_menu()
+}
+
+fn cycle_playback_rate() -> Unit {
+  let r = play_rate.untracked()
+  let next = if r < 1.1 { 1.25 } else if r < 1.4 { 1.5 } else if r < 1.8 { 2.0 } else { 1.0 }
+  play_rate.set(next)
+  rc_play_set_rate(next)
+}
+
+fn cycle_caption_src_lang() -> Unit {
+  let cur = caption_src_lang.untracked()
+  let next = if cur == "en" { "zh" } else if cur == "zh" { "ja" } else if cur == "ja" { "auto" } else { "en" }
+  caption_src_lang.set(next)
+}
+
+fn cycle_caption_tgt_lang() -> Unit {
+  let cur = caption_tgt_lang.untracked()
+  let next = if cur == "zh" { "en" } else if cur == "en" { "ja" } else if cur == "ja" { "" } else { "zh" }
+  caption_tgt_lang.set(next)
 }
 
 fn toggle_theme() -> Unit {
@@ -139,4 +450,13 @@ fn toggle_theme() -> Unit {
 fn invalidate_floating() -> Unit {
   if pill_wid.v > 0 { rc_invalidate(pill_wid.v) }
   if caption_wid.v > 0 { rc_invalidate(caption_wid.v) }
+}
+
+fn schedule_after_ms(ms : Double, cb : () -> Unit) -> Unit {
+  match main_root_ref.v {
+    Some(r) => {
+      let _ = r.at_moment(r.cause_at() + ms, cb)
+    }
+    None => ()
+  }
 }

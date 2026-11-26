@@ -1,0 +1,559 @@
+import "json"
+
+pub struct Account {
+  pub signed_in : Bool
+  pub user_id : String
+  pub email : String
+  pub name : String
+  pub token : String
+}
+
+pub struct DeviceLoginPrompt {
+  pub active : Bool
+  pub device_code : String
+  pub user_code : String
+  pub verify_url : String
+  pub interval_sec : Int
+  pub status_text : String
+}
+
+pub struct BillingInfo {
+  pub plan_name : String
+  pub used_minutes : Double
+  pub limit_minutes : Double
+  pub unlimited : Bool
+}
+
+pub struct RecordingItem {
+  pub id : String
+  pub local_id : String
+  pub cloud_id : String
+  pub title : String
+  pub status : String
+  pub duration_ms : Int
+  pub created_at : String
+  pub created_label : String
+  pub audio_path : String
+  pub is_local : Bool
+  pub upload_stage : String
+  pub upload_progress : Double
+  pub error : String
+}
+
+pub struct TranscriptSegment {
+  pub id : String
+  pub start_ms : Int
+  pub end_ms : Int
+  pub speaker : String
+  pub text : String
+}
+
+pub struct SummarySection {
+  pub title : String
+  pub items : Array[String]
+}
+
+pub struct TranscriptDetail {
+  pub recording_id : String
+  pub status : String
+  pub tldr : String
+  pub summary_markdown : String
+  pub sections : Array[SummarySection]
+  pub segments : Array[TranscriptSegment]
+}
+
+pub struct AskCitation {
+  pub label : String
+  pub start_ms : Int
+  pub snippet : String
+}
+
+pub struct AskMessage {
+  pub id : String
+  pub role : String
+  pub text : String
+  pub citations : Array[AskCitation]
+}
+
+pub struct CaptionLine {
+  pub id : String
+  pub speaker : String
+  pub source : String
+  pub translated : String
+  pub time : String
+  pub live : Bool
+}
+
+pub struct CloudRecordingPage {
+  pub items : Array[RecordingItem]
+  pub next_cursor : String
+}
+
+fn empty_account() -> Account {
+  Account::{ signed_in: false, user_id: "", email: "", name: "", token: "" }
+}
+
+fn empty_device_login() -> DeviceLoginPrompt {
+  DeviceLoginPrompt::{ active: false, device_code: "", user_code: "", verify_url: "", interval_sec: 5, status_text: "" }
+}
+
+fn default_billing() -> BillingInfo {
+  BillingInfo::{ plan_name: "Free", used_minutes: 0.0, limit_minutes: 120.0, unlimited: false }
+}
+
+fn empty_detail(rec_id : String) -> TranscriptDetail {
+  TranscriptDetail::{
+    recording_id: rec_id,
+    status: "pending",
+    tldr: "",
+    summary_markdown: "",
+    sections: [],
+    segments: [],
+  }
+}
+
+fn format_duration_ms(ms : Int) -> String {
+  let secs = if ms < 0 { 0 } else { ms / 1000 }
+  let h = secs / 3600
+  let m = (secs % 3600) / 60
+  let s = secs % 60
+  let ms_s = if m < 10 { "0\{m}" } else { "\{m}" }
+  let ss_s = if s < 10 { "0\{s}" } else { "\{s}" }
+  if h > 0 { "\{h}:\{ms_s}:\{ss_s}" } else { "\{ms_s}:\{ss_s}" }
+}
+
+fn format_short_date(iso : String) -> String {
+  if iso.length() >= 16 {
+    let parts = iso.split("T")
+    if parts.length() >= 2 {
+      let d = parts[0]
+      let t_parts = parts[1].split(":")
+      let hm = if t_parts.length() >= 2 { "\{t_parts[0]}:\{t_parts[1]}" } else { "" }
+      if d.length() >= 10 {
+        let dp = d.split("-")
+        if dp.length() == 3 {
+          return "\{dp[1]}-\{dp[2]} \{hm}"
+        }
+      }
+      return "\{d} \{hm}"
+    }
+  }
+  if iso == "" { "Just now" } else { iso }
+}
+
+fn status_display_label(status : String) -> String {
+  let lo = ascii_lower(status)
+  if lo == "ready" || lo == "completed" || lo == "succeeded" {
+    "Ready"
+  } else if lo == "transcribing" || lo == "processing" || lo == "running" {
+    "Transcribing"
+  } else if lo == "uploading" {
+    "Uploading"
+  } else if lo == "queued" || lo == "pending" {
+    "Queued"
+  } else if lo == "failed" || lo == "error" {
+    "Failed"
+  } else if lo == "local" {
+    "Local"
+  } else if status == "" {
+    "Ready"
+  } else {
+    status
+  }
+}
+
+fn parse_recording_obj(o : json::JsonObject) -> RecordingItem {
+  let id = jstr(o, "id", "")
+  let title_raw = jstr(o, "title", "")
+  let title = if title_raw == "" { "Untitled Recording" } else { title_raw }
+  let status = jstr(o, "status", "ready")
+  let dur_ms_raw = jnum(o, "durationMs", -1.0)
+  let dur_ms = if dur_ms_raw >= 0.0 {
+    dur_ms_raw.to_int()
+  } else {
+    let dur_sec = jnum(o, "durationSeconds", jnum(o, "duration", 0.0))
+    if dur_sec > 0.0 { (dur_sec * 1000.0).to_int() } else { 0 }
+  }
+  let created = jstr(o, "createdAt", jstr(o, "created_at", ""))
+  RecordingItem::{
+    id: id,
+    local_id: "",
+    cloud_id: id,
+    title: title,
+    status: status,
+    duration_ms: dur_ms,
+    created_at: created,
+    created_label: format_short_date(created),
+    audio_path: "",
+    is_local: false,
+    upload_stage: "",
+    upload_progress: 0.0,
+    error: jstr(o, "error", ""),
+  }
+}
+
+pub fn parse_cloud_recording_page(body : String) -> CloudRecordingPage {
+  let items : Array[RecordingItem] = []
+  let mut cursor = ""
+  match json_of(body) {
+    Some(json::Json::Object(o)) => {
+      cursor = jstr(o, "nextCursor", jstr(o, "next_cursor", ""))
+      let raw = match o.get("recordings") {
+        Some(json::Json::Array(a)) => a
+        _ =>
+          match o.get("items") {
+            Some(json::Json::Array(a)) => a
+            _ => []
+          }
+      }
+      let mut i = 0
+      while i < raw.length() {
+        match raw[i] {
+          json::Json::Object(ro) => items.push(parse_recording_obj(ro))
+          _ => ()
+        }
+        i += 1
+      }
+    }
+    Some(json::Json::Array(arr)) => {
+      let mut i = 0
+      while i < arr.length() {
+        match arr[i] {
+          json::Json::Object(ro) => items.push(parse_recording_obj(ro))
+          _ => ()
+        }
+        i += 1
+      }
+    }
+    _ => ()
+  }
+  CloudRecordingPage::{ items: items, next_cursor: cursor }
+}
+
+fn normalize_segment_times(raw_starts : Array[Double], raw_ends : Array[Double]) -> Bool {
+  // Matches Recappi.Core CloudLibraryModels: convert seconds to ms when values are clearly in seconds.
+  let n = raw_starts.length()
+  if n == 0 { return false }
+  let mut max_v = 0.0
+  let mut small_cnt = 0
+  let mut i = 0
+  while i < n {
+    let s = raw_starts[i]
+    let e = raw_ends[i]
+    if s > max_v { max_v = s }
+    if e > max_v { max_v = e }
+    if s <= 120.0 && e <= 180.0 { small_cnt += 1 }
+    i += 1
+  }
+  max_v > 0.0 && max_v < 86400.0 && (small_cnt * 2 >= n || max_v < 7200.0)
+}
+
+fn collect_string_array(arr : Array[json::Json]) -> Array[String] {
+  let out : Array[String] = []
+  let mut i = 0
+  while i < arr.length() {
+    match arr[i] {
+      json::Json::Str(s) => if s != "" { out.push(s) }
+      json::Json::Object(o) => {
+        let primary = jstr(o, "text", jstr(o, "title", jstr(o, "summary", jstr(o, "quote", jstr(o, "task", "")))))
+        let owner = jstr(o, "owner", jstr(o, "speaker", jstr(o, "assignee", "")))
+        if primary != "" {
+          if owner != "" { out.push("\{owner}: \{primary}") } else { out.push(primary) }
+        }
+      }
+      _ => ()
+    }
+    i += 1
+  }
+  out
+}
+
+fn append_insight_section(sections : Array[SummarySection], title : String, o : json::JsonObject, key : String) -> Unit {
+  let arr = jarr(o, key)
+  if arr.length() == 0 { return }
+  let items = collect_string_array(arr)
+  if items.length() > 0 {
+    sections.push(SummarySection::{ title: title, items: items })
+  }
+}
+
+fn parse_summary_object(o : json::JsonObject) -> (String, Array[SummarySection]) {
+  let tldr = jstr(o, "tldr", jstr(o, "overview", jstr(o, "summary", "")))
+  let sections : Array[SummarySection] = []
+  append_insight_section(sections, "Key Points", o, "keyPoints")
+  append_insight_section(sections, "Key Points", o, "key_points")
+  append_insight_section(sections, "Decisions", o, "decisions")
+  append_insight_section(sections, "Action Items", o, "actionItems")
+  append_insight_section(sections, "Action Items", o, "action_items")
+  append_insight_section(sections, "Topics", o, "topics")
+  append_insight_section(sections, "Notable Quotes", o, "quotes")
+  append_insight_section(sections, "Timeline", o, "timeline")
+  (tldr, sections)
+}
+
+pub fn parse_cloud_transcript(rec_id : String, body : String) -> TranscriptDetail {
+  let root = match json_of(body) {
+    Some(json::Json::Object(o)) => o
+    _ => return empty_detail(rec_id)
+  }
+  let target = match jobj(root, "transcript") {
+    Some(sub) => sub
+    None => root
+  }
+  let status = jstr(target, "status", jstr(root, "status", "ready"))
+
+  let seg_arr = {
+    let direct = jarr(target, "segments")
+    if direct.length() > 0 {
+      direct
+    } else {
+      let sj = jstr(target, "segmentsJson", jstr(target, "segments_json", ""))
+      match json_of(sj) {
+        Some(json::Json::Array(a)) => a
+        _ => []
+      }
+    }
+  }
+
+  let raw_starts : Array[Double] = []
+  let raw_ends : Array[Double] = []
+  let raw_ids : Array[String] = []
+  let raw_speakers : Array[String] = []
+  let raw_texts : Array[String] = []
+
+  let mut i = 0
+  while i < seg_arr.length() {
+    match seg_arr[i] {
+      json::Json::Object(so) => {
+        let text = jstr(so, "text", jstr(so, "content", ""))
+        if text != "" {
+          let s_ms = jnum(so, "startMs", jnum(so, "start_ms", -1.0))
+          let e_ms = jnum(so, "endMs", jnum(so, "end_ms", -1.0))
+          let st = if s_ms >= 0.0 { s_ms } else { jnum(so, "start", 0.0) }
+          let en = if e_ms >= 0.0 { e_ms } else { jnum(so, "end", st) }
+          raw_starts.push(st)
+          raw_ends.push(en)
+          raw_ids.push(jstr(so, "id", "seg-\{i}"))
+          let spk = jstr(so, "speaker", jstr(so, "speakerLabel", ""))
+          raw_speakers.push(if spk == "" { "Speaker" } else { spk })
+          raw_texts.push(text)
+        }
+      }
+      _ => ()
+    }
+    i += 1
+  }
+
+  let already_ms = match seg_arr.length() > 0 {
+    true =>
+      match seg_arr[0] {
+        json::Json::Object(so) =>
+          match so.get("startMs") {
+            Some(_) => true
+            None =>
+              match so.get("start_ms") {
+                Some(_) => true
+                None => false
+              }
+          }
+        _ => false
+      }
+    false => false
+  }
+  let scale = if !already_ms && normalize_segment_times(raw_starts, raw_ends) { 1000.0 } else { 1.0 }
+
+  let segments : Array[TranscriptSegment] = []
+  let mut j = 0
+  while j < raw_texts.length() {
+    segments.push(TranscriptSegment::{
+      id: raw_ids[j],
+      start_ms: (raw_starts[j] * scale).to_int(),
+      end_ms: (raw_ends[j] * scale).to_int(),
+      speaker: raw_speakers[j],
+      text: raw_texts[j],
+    })
+    j += 1
+  }
+
+  let mut tldr = ""
+  let mut summary_md = jstr(target, "summaryMarkdown", jstr(root, "summaryMarkdown", ""))
+  let mut sections : Array[SummarySection] = []
+
+  match jobj(target, "summaryInsights") {
+    Some(so) => {
+      let (t, secs) = parse_summary_object(so)
+      tldr = t
+      sections = secs
+    }
+    None =>
+      match jobj(root, "summaryInsights") {
+        Some(so) => {
+          let (t, secs) = parse_summary_object(so)
+          tldr = t
+          sections = secs
+        }
+        None =>
+          match jobj(target, "summary") {
+            Some(so) => {
+              let (t, secs) = parse_summary_object(so)
+              tldr = t
+              sections = secs
+            }
+            None => {
+              let raw_sum = jstr(target, "summaryJson", jstr(target, "summary", jstr(root, "summary", "")))
+              match json_of(raw_sum) {
+                Some(json::Json::Object(so)) => {
+                  let (t, secs) = parse_summary_object(so)
+                  tldr = t
+                  sections = secs
+                }
+                _ => {
+                  if summary_md == "" && raw_sum != "" {
+                    summary_md = raw_sum
+                    tldr = raw_sum
+                  }
+                }
+              }
+            }
+          }
+      }
+  }
+
+  TranscriptDetail::{
+    recording_id: rec_id,
+    status: status,
+    tldr: tldr,
+    summary_markdown: summary_md,
+    sections: sections,
+    segments: segments,
+  }
+}
+
+pub fn parse_billing_status(body : String) -> BillingInfo {
+  match json_of(body) {
+    Some(json::Json::Object(o)) => {
+      let plan = jstr(o, "planName", jstr(o, "plan", "Free"))
+      let used = jnum(o, "usedMinutes", jnum(o, "minutesUsed", 0.0))
+      let limit = jnum(o, "limitMinutes", jnum(o, "minutesLimit", 120.0))
+      let unlim = jbool(o, "unlimited", limit <= 0.0)
+      BillingInfo::{ plan_name: plan, used_minutes: used, limit_minutes: limit, unlimited: unlim }
+    }
+    _ => default_billing()
+  }
+}
+
+pub fn parse_ask_history(body : String) -> Array[AskMessage] {
+  let out : Array[AskMessage] = []
+  let arr = match json_of(body) {
+    Some(json::Json::Object(o)) => {
+      let m = jarr(o, "messages")
+      if m.length() > 0 { m } else { jarr(o, "items") }
+    }
+    Some(json::Json::Array(a)) => a
+    _ => []
+  }
+  let mut i = 0
+  while i < arr.length() {
+    match arr[i] {
+      json::Json::Object(mo) => {
+        let cits : Array[AskCitation] = []
+        let ca = jarr(mo, "citations")
+        let mut k = 0
+        while k < ca.length() {
+          match ca[k] {
+            json::Json::Object(co) => {
+              let ms = jint(co, "startMs", jint(co, "start_ms", (jnum(co, "start", 0.0) * 1000.0).to_int()))
+              let lbl = jstr(co, "label", format_duration_ms(ms))
+              cits.push(AskCitation::{
+                label: lbl,
+                start_ms: ms,
+                snippet: jstr(co, "snippet", jstr(co, "quote", "")),
+              })
+            }
+            _ => ()
+          }
+          k += 1
+        }
+        out.push(AskMessage::{
+          id: jstr(mo, "id", "msg-\{i}"),
+          role: jstr(mo, "role", "assistant"),
+          text: jstr(mo, "content", jstr(mo, "text", "")),
+          citations: cits,
+        })
+      }
+      _ => ()
+    }
+    i += 1
+  }
+  out
+}
+
+pub fn parse_ask_suggestions(body : String) -> Array[String] {
+  match json_of(body) {
+    Some(json::Json::Object(o)) => collect_string_array(jarr(o, "suggestions"))
+    Some(json::Json::Array(a)) => collect_string_array(a)
+    _ => []
+  }
+}
+
+pub fn reduce_ws_caption_event(lines : Array[CaptionLine], raw_json : String, time_label : String) -> Array[CaptionLine] {
+  let o = match json_of(raw_json) {
+    Some(json::Json::Object(o)) => o
+    _ => return lines
+  }
+  let ev_type = jstr(o, "type", "")
+  let item_id = jstr(o, "item_id", jstr(o, "response_id", "live"))
+
+  let out : Array[CaptionLine] = []
+  let mut i = 0
+  while i < lines.length() {
+    out.push(lines[i])
+    i += 1
+  }
+
+  let find_idx = fn(target_id : String) -> Int {
+    let mut k = out.length() - 1
+    while k >= 0 {
+      if out[k].id == target_id { return k }
+      k -= 1
+    }
+    -1
+  }
+
+  if ev_type == "conversation.item.input_audio_transcription.delta" || ev_type == "session.input_transcript.delta" {
+    let delta = jstr(o, "delta", "")
+    if delta == "" { return out }
+    let idx = find_idx(item_id)
+    if idx >= 0 {
+      let cur = out[idx]
+      out[idx] = CaptionLine::{ ..cur, source: cur.source + delta, live: true }
+    } else {
+      out.push(CaptionLine::{ id: item_id, speaker: "Live", source: delta, translated: "", time: time_label, live: true })
+    }
+    out
+  } else if ev_type == "session.output_transcript.delta" || ev_type == "response.audio_transcript.delta" {
+    let delta = jstr(o, "delta", "")
+    if delta == "" { return out }
+    let idx = if find_idx(item_id) >= 0 { find_idx(item_id) } else { out.length() - 1 }
+    if idx >= 0 {
+      let cur = out[idx]
+      out[idx] = CaptionLine::{ ..cur, translated: cur.translated + delta, live: true }
+    } else {
+      out.push(CaptionLine::{ id: item_id, speaker: "Live", source: "", translated: delta, time: time_label, live: true })
+    }
+    out
+  } else if ev_type == "conversation.item.input_audio_transcription.completed" {
+    let tr = jstr(o, "transcript", "")
+    let idx = find_idx(item_id)
+    if idx >= 0 {
+      let cur = out[idx]
+      let final_src = if tr != "" { tr } else { cur.source }
+      out[idx] = CaptionLine::{ ..cur, source: final_src, live: false }
+    } else if tr != "" {
+      out.push(CaptionLine::{ id: item_id, speaker: "Live", source: tr, translated: "", time: time_label, live: false })
+    }
+    out
+  } else {
+    out
+  }
+}

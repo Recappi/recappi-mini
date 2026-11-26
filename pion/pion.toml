@@ -1,10 +1,11 @@
 [package]
 name = "recappi"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 
 [dependencies]
 dmath = { path = "deps/invar/packages/dmath" }
+headless = { path = "deps/invar/packages/headless" }
 host = { path = "deps/invar/packages/host" }
 hostapi = { path = "deps/invar/packages/hostapi" }
 icons = { path = "deps/invar/packages/icons" }
@@ -23,6 +24,8 @@ c_sources = [
   "native/rc_bridge.c",
   "native/platform_mac.m",
   "native/audio_mac.m",
+  "native/net_mac.m",
+  "native/playback_mac.m",
 ]
 cc_flags = ["-O2", "-fobjc-arc"]
 frameworks = [
@@ -33,6 +36,7 @@ frameworks = [
   "AVFoundation",
   "CoreMedia",
   "ImageIO",
+  "Security",
 ]
 
 [link.windows]
@@ -40,6 +44,8 @@ c_sources = [
   "native/rc_bridge.c",
   "native/platform_win.c",
   "native/audio_win.cpp",
+  "native/net_win.cpp",
+  "native/playback_win.cpp",
 ]
 cc_flags = ["-O2", "-D_CRT_SECURE_NO_WARNINGS"]
 libs = [
@@ -55,6 +61,11 @@ libs = [
   "winmm",
   "mmdevapi",
   "avrt",
+  "winhttp",
+  "crypt32",
+  "mfplat",
+  "mfreadwrite",
+  "mfuuid",
   "d3d11",
   "dxgi",
   "windowscodecs",
@@ -63,6 +74,8 @@ libs = [
 ]
 flags = [
   "-mwindows",
+  "-Wl,/DELAYLOAD:mfplat.dll",
+  "-Wl,/DELAYLOAD:mfreadwrite.dll",
   "-Wl,/DELAYLOAD:d3dcompiler_47.dll",
   "-Wl,/DELAYLOAD:urlmon.dll",
   "-Wl,/DELAYLOAD:iphlpapi.dll",

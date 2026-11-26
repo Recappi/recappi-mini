@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ImageIO/ImageIO.h>
+#import <Security/Security.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "moonbit.h"
 
@@ -265,4 +266,121 @@ moonbit_bytes_t rc_platform_info(void) {
 
 double rc_now_ms(void) {
   return NSProcessInfo.processInfo.systemUptime * 1000.0;
+}
+
+int64_t rc_epoch_ms(void) {
+  return (int64_t)([[NSDate date] timeIntervalSince1970] * 1000.0);
+}
+
+moonbit_bytes_t rc_uuid(void) {
+  return rc_string(NSUUID.UUID.UUIDString.lowercaseString);
+}
+
+moonbit_bytes_t rc_data_dir(void) {
+  NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+  NSString *base = paths.firstObject ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support"];
+  NSString *dir = [base stringByAppendingPathComponent:@"Recappi Mini"];
+  [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+  return rc_string(dir);
+}
+
+moonbit_bytes_t rc_read_file(moonbit_bytes_t path) {
+  NSString *p = rc_str_from_mb(path);
+  NSData *d = [NSData dataWithContentsOfFile:p];
+  if (!d) return moonbit_make_bytes(0, 0);
+  return rc_data(d);
+}
+
+int32_t rc_delete_file(moonbit_bytes_t path) {
+  NSString *p = rc_str_from_mb(path);
+  if (p.length == 0) return 0;
+  return [NSFileManager.defaultManager removeItemAtPath:p error:nil] ? 1 : 0;
+}
+
+moonbit_bytes_t rc_list_dir(moonbit_bytes_t path) {
+  NSString *p = rc_str_from_mb(path);
+  NSArray<NSString *> *items = [NSFileManager.defaultManager contentsOfDirectoryAtPath:p error:nil];
+  if (!items || items.count == 0) return rc_string(@"");
+  NSArray<NSString *> *sorted = [items sortedArrayUsingSelector:@selector(compare:)];
+  return rc_string([sorted componentsJoinedByString:@"\n"]);
+}
+
+int64_t rc_file_size(moonbit_bytes_t path) {
+  NSString *p = rc_str_from_mb(path);
+  NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:p error:nil];
+  if (!attrs) return -1;
+  return [attrs[NSFileSize] longLongValue];
+}
+
+void rc_open_url(moonbit_bytes_t url) {
+  if (is_headless()) return;
+  NSString *u = rc_str_from_mb(url);
+  NSURL *ns = [NSURL URLWithString:u];
+  if (ns) [NSWorkspace.sharedWorkspace openURL:ns];
+}
+
+void rc_reveal_path(moonbit_bytes_t path) {
+  if (is_headless()) return;
+  NSString *p = rc_str_from_mb(path);
+  if (p.length > 0) {
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:p]]];
+  }
+}
+
+void rc_copy_text(moonbit_bytes_t text) {
+  if (is_headless()) return;
+  NSString *t = rc_str_from_mb(text);
+  NSPasteboard *pb = NSPasteboard.generalPasteboard;
+  [pb clearContents];
+  [pb setString:t forType:NSPasteboardTypeString];
+}
+
+static NSString *const kRecappiKeychainService = @"com.recappi.mini.pion";
+
+moonbit_bytes_t rc_secret_get(moonbit_bytes_t key) {
+  if (is_headless()) return rc_string(@"");
+  NSString *k = rc_str_from_mb(key);
+  if (k.length == 0) return rc_string(@"");
+  NSDictionary *q = @{
+    (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+    (__bridge id)kSecAttrService: kRecappiKeychainService,
+    (__bridge id)kSecAttrAccount: k,
+    (__bridge id)kSecReturnData: @YES,
+    (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,
+  };
+  CFTypeRef res = NULL;
+  OSStatus st = SecItemCopyMatching((__bridge CFDictionaryRef)q, &res);
+  if (st != errSecSuccess || !res) return rc_string(@"");
+  NSData *d = (__bridge_transfer NSData *)res;
+  return rc_data(d);
+}
+
+int32_t rc_secret_set(moonbit_bytes_t key, moonbit_bytes_t val) {
+  if (is_headless()) return 1;
+  NSString *k = rc_str_from_mb(key);
+  if (k.length == 0) return 0;
+  NSData *v = [NSData dataWithBytes:val length:(NSUInteger)Moonbit_array_length(val)];
+  NSDictionary *base = @{
+    (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+    (__bridge id)kSecAttrService: kRecappiKeychainService,
+    (__bridge id)kSecAttrAccount: k,
+  };
+  SecItemDelete((__bridge CFDictionaryRef)base);
+  NSMutableDictionary *add = [base mutableCopy];
+  add[(__bridge id)kSecValueData] = v;
+  add[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+  OSStatus st = SecItemAdd((__bridge CFDictionaryRef)add, NULL);
+  return st == errSecSuccess ? 1 : 0;
+}
+
+void rc_secret_del(moonbit_bytes_t key) {
+  if (is_headless()) return;
+  NSString *k = rc_str_from_mb(key);
+  if (k.length == 0) return;
+  NSDictionary *base = @{
+    (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+    (__bridge id)kSecAttrService: kRecappiKeychainService,
+    (__bridge id)kSecAttrAccount: k,
+  };
+  SecItemDelete((__bridge CFDictionaryRef)base);
 }

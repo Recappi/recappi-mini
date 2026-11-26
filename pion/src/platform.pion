@@ -18,12 +18,53 @@ extern "C" fn rc_audio_start(mode : Int) -> Int = "rc_audio_start"
 extern "C" fn rc_audio_stop() -> Unit = "rc_audio_stop"
 extern "C" fn rc_audio_smoke(mode : Int, ms : Int) -> Int = "rc_audio_smoke"
 extern "C" fn rc_now_ms() -> Double = "rc_now_ms"
+extern "C" fn rc_epoch_ms() -> Int64 = "rc_epoch_ms"
+extern "C" fn rc_ws_close() -> Unit = "rc_ws_close"
+extern "C" fn rc_play_toggle() -> Unit = "rc_play_toggle"
+extern "C" fn rc_play_seek(ms : Int) -> Unit = "rc_play_seek"
+extern "C" fn rc_play_set_rate(rate : Double) -> Unit = "rc_play_set_rate"
+extern "C" fn rc_play_stop() -> Unit = "rc_play_stop"
 
 extern "C" fn c_rc_args() -> Ptr = "rc_args"
 extern "C" fn c_rc_platform_info() -> Ptr = "rc_platform_info"
+extern "C" fn c_rc_data_dir() -> Ptr = "rc_data_dir"
+extern "C" fn c_rc_uuid() -> Ptr = "rc_uuid"
 extern "C" fn c_rc_set_menu(s : Ptr, sl : Int64) -> Unit = "pion_rc_set_menu"
 extern "C" fn c_rc_snap_window(wid : Int, p : Ptr, pl : Int64) -> Int = "pion_rc_snap_window"
 extern "C" fn c_rc_write_file(p : Ptr, pl : Int64, d : Ptr, dl : Int64) -> Int = "pion_rc_write_file"
+extern "C" fn c_rc_read_file(p : Ptr, pl : Int64) -> Ptr = "pion_rc_read_file"
+extern "C" fn c_rc_delete_file(p : Ptr, pl : Int64) -> Int = "pion_rc_delete_file"
+extern "C" fn c_rc_list_dir(p : Ptr, pl : Int64) -> Ptr = "pion_rc_list_dir"
+extern "C" fn c_rc_file_size(p : Ptr, pl : Int64) -> Int64 = "pion_rc_file_size"
+extern "C" fn c_rc_open_url(u : Ptr, ul : Int64) -> Unit = "pion_rc_open_url"
+extern "C" fn c_rc_reveal_path(p : Ptr, pl : Int64) -> Unit = "pion_rc_reveal_path"
+extern "C" fn c_rc_copy_text(t : Ptr, tl : Int64) -> Unit = "pion_rc_copy_text"
+extern "C" fn c_rc_secret_get(k : Ptr, kl : Int64) -> Ptr = "pion_rc_secret_get"
+extern "C" fn c_rc_secret_set(k : Ptr, kl : Int64, v : Ptr, vl : Int64) -> Int = "pion_rc_secret_set"
+extern "C" fn c_rc_secret_del(k : Ptr, kl : Int64) -> Unit = "pion_rc_secret_del"
+extern "C" fn c_rc_audio_start_wav(mode : Int, p : Ptr, pl : Int64, stream_ws : Int, translate_mode : Int) -> Int = "pion_rc_audio_start_wav"
+extern "C" fn c_rc_http_req(
+  req_id : Int,
+  m : Ptr, ml : Int64,
+  u : Ptr, ul : Int64,
+  tk : Ptr, tkl : Int64,
+  bd : Ptr, bdl : Int64,
+  ac : Ptr, acl : Int64,
+  sp : Ptr, spl : Int64,
+) -> Unit = "pion_rc_http_req"
+extern "C" fn c_rc_http_put_slice(
+  req_id : Int,
+  u : Ptr, ul : Int64,
+  tk : Ptr, tkl : Int64,
+  fp : Ptr, fpl : Int64,
+  offset : Int64,
+  length : Int64,
+) -> Unit = "pion_rc_http_put_slice"
+extern "C" fn c_rc_ws_connect(u : Ptr, ul : Int64, a : Ptr, al : Int64, o : Ptr, ol : Int64) -> Int = "pion_rc_ws_connect"
+extern "C" fn c_rc_ws_send(t : Ptr, tl : Int64) -> Int = "pion_rc_ws_send"
+extern "C" fn c_rc_play_open(p : Ptr, pl : Int64) -> Ptr = "pion_rc_play_open"
+extern "C" fn c_rc_http_probe(u : Ptr, ul : Int64) -> Ptr = "pion_rc_http_probe"
+extern "C" fn c_rc_write_test_wav(p : Ptr, pl : Int64, dur_ms : Int) -> Int = "pion_rc_write_test_wav"
 extern "C" fn c_rc_stdout(s : Ptr, sl : Int64) -> Unit = "pion_rc_stdout"
 
 fn take_mb_bytes(p : Ptr) -> Bytes {
@@ -88,13 +129,10 @@ fn text_of(b : Bytes) -> String {
   sb.to_string()
 }
 
-fn rc_args_text() -> String {
-  text_of(take_mb_bytes(c_rc_args()))
-}
-
-fn rc_platform_info_text() -> String {
-  text_of(take_mb_bytes(c_rc_platform_info()))
-}
+fn rc_args_text() -> String { text_of(take_mb_bytes(c_rc_args())) }
+fn rc_platform_info_text() -> String { text_of(take_mb_bytes(c_rc_platform_info())) }
+fn rc_data_dir_text() -> String { text_of(take_mb_bytes(c_rc_data_dir())) }
+fn rc_uuid_text() -> String { text_of(take_mb_bytes(c_rc_uuid())) }
 
 fn rc_set_menu_text(spec : String) -> Unit {
   let b = spec.to_bytes()
@@ -109,6 +147,159 @@ fn rc_snap_window_path(wid : Int, path : String) -> Bool {
 fn rc_write_file_bytes(path : String, data : Bytes) -> Bool {
   let pb = path.to_bytes()
   c_rc_write_file(bytes_data_ptr(pb), pb.length().to_int64(), bytes_data_ptr(data), data.length().to_int64()) != 0
+}
+
+fn rc_write_file_text(path : String, content : String) -> Bool {
+  rc_write_file_bytes(path, content.to_bytes())
+}
+
+fn rc_read_file_text(path : String) -> String {
+  let pb = path.to_bytes()
+  text_of(take_mb_bytes(c_rc_read_file(bytes_data_ptr(pb), pb.length().to_int64())))
+}
+
+fn rc_delete_file_path(path : String) -> Bool {
+  let pb = path.to_bytes()
+  c_rc_delete_file(bytes_data_ptr(pb), pb.length().to_int64()) != 0
+}
+
+fn rc_list_dir_entries(path : String) -> Array[String] {
+  let pb = path.to_bytes()
+  let raw = text_of(take_mb_bytes(c_rc_list_dir(bytes_data_ptr(pb), pb.length().to_int64())))
+  if raw == "" { return [] }
+  let out : Array[String] = []
+  let parts = raw.split("\n")
+  let mut i = 0
+  while i < parts.length() {
+    if parts[i] != "" { out.push(parts[i]) }
+    i += 1
+  }
+  out
+}
+
+fn rc_file_size_path(path : String) -> Int64 {
+  let pb = path.to_bytes()
+  c_rc_file_size(bytes_data_ptr(pb), pb.length().to_int64())
+}
+
+fn rc_open_url_str(url : String) -> Unit {
+  let b = url.to_bytes()
+  c_rc_open_url(bytes_data_ptr(b), b.length().to_int64())
+}
+
+fn rc_reveal_path_str(path : String) -> Unit {
+  let b = path.to_bytes()
+  c_rc_reveal_path(bytes_data_ptr(b), b.length().to_int64())
+}
+
+fn rc_copy_text_str(text : String) -> Unit {
+  let b = text.to_bytes()
+  c_rc_copy_text(bytes_data_ptr(b), b.length().to_int64())
+}
+
+fn rc_secret_get_str(key : String) -> String {
+  let b = key.to_bytes()
+  text_of(take_mb_bytes(c_rc_secret_get(bytes_data_ptr(b), b.length().to_int64())))
+}
+
+fn rc_secret_set_str(key : String, secret_val : String) -> Bool {
+  let kb = key.to_bytes()
+  let vb = secret_val.to_bytes()
+  c_rc_secret_set(bytes_data_ptr(kb), kb.length().to_int64(), bytes_data_ptr(vb), vb.length().to_int64()) != 0
+}
+
+fn rc_secret_del_str(key : String) -> Unit {
+  let kb = key.to_bytes()
+  c_rc_secret_del(bytes_data_ptr(kb), kb.length().to_int64())
+}
+
+fn rc_audio_start_wav_path(mode : Int, wav_path : String, stream_ws : Bool, translate_mode : Bool) -> Bool {
+  let pb = wav_path.to_bytes()
+  c_rc_audio_start_wav(
+    mode,
+    bytes_data_ptr(pb),
+    pb.length().to_int64(),
+    if stream_ws { 1 } else { 0 },
+    if translate_mode { 1 } else { 0 },
+  ) != 0
+}
+
+fn rc_http_req_call(
+  req_id : Int,
+  method : String,
+  url : String,
+  token : String,
+  body : String,
+  accept : String,
+  save_path : String,
+) -> Unit {
+  let mb = method.to_bytes()
+  let ub = url.to_bytes()
+  let tkb = token.to_bytes()
+  let bdb = body.to_bytes()
+  let acb = accept.to_bytes()
+  let spb = save_path.to_bytes()
+  c_rc_http_req(
+    req_id,
+    bytes_data_ptr(mb), mb.length().to_int64(),
+    bytes_data_ptr(ub), ub.length().to_int64(),
+    bytes_data_ptr(tkb), tkb.length().to_int64(),
+    bytes_data_ptr(bdb), bdb.length().to_int64(),
+    bytes_data_ptr(acb), acb.length().to_int64(),
+    bytes_data_ptr(spb), spb.length().to_int64(),
+  )
+}
+
+fn rc_http_put_slice_call(
+  req_id : Int,
+  url : String,
+  token : String,
+  file_path : String,
+  offset : Int64,
+  length : Int64,
+) -> Unit {
+  let ub = url.to_bytes()
+  let tkb = token.to_bytes()
+  let fpb = file_path.to_bytes()
+  c_rc_http_put_slice(
+    req_id,
+    bytes_data_ptr(ub), ub.length().to_int64(),
+    bytes_data_ptr(tkb), tkb.length().to_int64(),
+    bytes_data_ptr(fpb), fpb.length().to_int64(),
+    offset,
+    length,
+  )
+}
+
+fn rc_ws_connect_call(url : String, auth_header : String, origin : String) -> Bool {
+  let ub = url.to_bytes()
+  let ab = auth_header.to_bytes()
+  let ob = origin.to_bytes()
+  c_rc_ws_connect(
+    bytes_data_ptr(ub), ub.length().to_int64(),
+    bytes_data_ptr(ab), ab.length().to_int64(),
+    bytes_data_ptr(ob), ob.length().to_int64(),
+  ) != 0
+}
+
+fn rc_ws_send_str(text : String) -> Bool {
+  let b = text.to_bytes()
+  c_rc_ws_send(bytes_data_ptr(b), b.length().to_int64()) != 0
+}
+
+fn rc_play_open_path(path : String) -> String {
+  let b = path.to_bytes()
+  text_of(take_mb_bytes(c_rc_play_open(bytes_data_ptr(b), b.length().to_int64())))
+}
+
+fn rc_http_probe_url(url : String) -> String {
+  let b = url.to_bytes()
+  text_of(take_mb_bytes(c_rc_http_probe(bytes_data_ptr(b), b.length().to_int64())))
+}
+
+fn rc_write_test_wav_path(path : String, dur_ms : Int) -> Bool {
+  let b = path.to_bytes()
+  c_rc_write_test_wav(bytes_data_ptr(b), b.length().to_int64(), dur_ms) != 0
 }
 
 fn rc_println(s : String) -> Unit {
@@ -138,9 +329,121 @@ fn jnum(o : json::JsonObject, k : String, fallback : Double) -> Double {
   }
 }
 
+fn jint(o : json::JsonObject, k : String, fallback : Int) -> Int {
+  match o.get(k) {
+    Some(json::Json::Int(n)) => n.to_int()
+    Some(json::Json::Float(v)) => v.to_int()
+    _ => fallback
+  }
+}
+
 fn jbool(o : json::JsonObject, k : String, fallback : Bool) -> Bool {
   match o.get(k) {
     Some(json::Json::Bool(b)) => b
     _ => fallback
   }
+}
+
+fn jobj(o : json::JsonObject, k : String) -> Option[json::JsonObject] {
+  match o.get(k) {
+    Some(json::Json::Object(sub)) => Some(sub)
+    _ => None
+  }
+}
+
+fn jarr(o : json::JsonObject, k : String) -> Array[json::Json] {
+  match o.get(k) {
+    Some(json::Json::Array(a)) => a
+    _ => []
+  }
+}
+
+fn json_esc(s : String) -> String {
+  let sb = StringBuilder::new()
+  let b = s.to_bytes()
+  let n = b.length()
+  let mut i = 0
+  while i < n {
+    let c = b[i].to_int()
+    if c == 34 {
+      sb.write_string("\\\"")
+      i += 1
+    } else if c == 92 {
+      sb.write_string("\\\\")
+      i += 1
+    } else if c == 10 {
+      sb.write_string("\\n")
+      i += 1
+    } else if c == 13 {
+      sb.write_string("\\r")
+      i += 1
+    } else if c == 9 {
+      sb.write_string("\\t")
+      i += 1
+    } else if c < 32 {
+      sb.write_char(' ')
+      i += 1
+    } else if c < 0x80 {
+      sb.write_char(int_to_char(c))
+      i += 1
+    } else if (c & 0xE0) == 0xC0 && i + 1 < n {
+      let c1 = b[i + 1].to_int()
+      sb.write_char(int_to_char(((c & 0x1F) << 6) | (c1 & 0x3F)))
+      i += 2
+    } else if (c & 0xF0) == 0xE0 && i + 2 < n {
+      let c1 = b[i + 1].to_int()
+      let c2 = b[i + 2].to_int()
+      sb.write_char(int_to_char(((c & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F)))
+      i += 3
+    } else if (c & 0xF8) == 0xF0 && i + 3 < n {
+      let c1 = b[i + 1].to_int()
+      let c2 = b[i + 2].to_int()
+      let c3 = b[i + 3].to_int()
+      sb.write_char(int_to_char(((c & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F)))
+      i += 4
+    } else {
+      i += 1
+    }
+  }
+  sb.to_string()
+}
+
+fn ascii_lower(s : String) -> String {
+  let sb = StringBuilder::new()
+  let b = s.to_bytes()
+  let n = b.length()
+  let mut i = 0
+  while i < n {
+    let c = b[i].to_int()
+    if c >= 65 && c <= 90 {
+      sb.write_char(int_to_char(c + 32))
+      i += 1
+    } else if c < 0x80 {
+      sb.write_char(int_to_char(c))
+      i += 1
+    } else if (c & 0xE0) == 0xC0 && i + 1 < n {
+      let c1 = b[i + 1].to_int()
+      sb.write_char(int_to_char(((c & 0x1F) << 6) | (c1 & 0x3F)))
+      i += 2
+    } else if (c & 0xF0) == 0xE0 && i + 2 < n {
+      let c1 = b[i + 1].to_int()
+      let c2 = b[i + 2].to_int()
+      sb.write_char(int_to_char(((c & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F)))
+      i += 3
+    } else if (c & 0xF8) == 0xF0 && i + 3 < n {
+      let c1 = b[i + 1].to_int()
+      let c2 = b[i + 2].to_int()
+      let c3 = b[i + 3].to_int()
+      sb.write_char(int_to_char(((c & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F)))
+      i += 4
+    } else {
+      i += 1
+    }
+  }
+  sb.to_string()
+}
+
+fn str_contains_ci(hay : String, needle : String) -> Bool {
+  if needle == "" { return true }
+  ascii_lower(hay).contains(ascii_lower(needle))
 }

@@ -15,7 +15,7 @@ fn sync_tray_menu() -> Unit {
     "-\n" +
     "toggle-pill\t\{pill_lbl}\n" +
     "toggle-caption\t\{cap_lbl}\n" +
-    "show-main\tOpen Recappi Window\n" +
+    "show-main\tOpen Recappi Library\n" +
     "-\n" +
     "cycle-source\t\{src_lbl}\n" +
     "toggle-theme\tToggle Dark / Light\n" +
@@ -26,7 +26,8 @@ fn sync_tray_menu() -> Unit {
 
 fn place_pill() -> Unit {
   if pill_wid.v <= 0 { return }
-  let h = if is_recording.untracked() { pill_win_h_rec.to_int() } else { pill_win_h_idle.to_int() }
+  let tall = is_recording.untracked() || pill_stage.untracked() == "uploading"
+  let h = if tall { pill_win_h_rec.to_int() } else { pill_win_h_idle.to_int() }
   rc_place_preset(pill_wid.v, 0, pill_win_w.to_int(), h, 1)
   rc_invalidate(pill_wid.v)
 }
@@ -112,12 +113,23 @@ fn start_recording() -> Unit {
   audio_packets.set(0)
   elapsed_secs.set(0)
   recording_started_ms.v = rc_now_ms()
+  let lid = rc_uuid_text()
+  let wav = local_audio_path(lid)
+  active_local_id.v = lid
+  active_wav_path.v = wav
+  pill_stage.set("recording")
   is_recording.set(true)
   rc_set_tray_recording(1)
-  let ok = rc_audio_start(audio_source_mode.untracked())
-  if ok == 0 {
+
+  let want_ws = account_ref.v.signed_in && caption_visible.untracked()
+  let tr_on = caption_tgt_lang.untracked() != ""
+  let ok = rc_audio_start_wav_path(audio_source_mode.untracked(), wav, want_ws, tr_on)
+  if !ok {
     is_recording.set(false)
+    pill_stage.set("idle")
     rc_set_tray_recording(0)
+  } else if want_ws {
+    cloud_start_live_captions(fn(_ok) { () })
   }
   if pill_visible.untracked() { place_pill() }
   invalidate_floating()
@@ -126,10 +138,14 @@ fn start_recording() -> Unit {
 
 fn stop_recording() -> Unit {
   if !is_recording.untracked() { return }
+  cloud_stop_live_captions()
   rc_audio_stop()
   is_recording.set(false)
   rc_set_tray_recording(0)
   audio_rms.set(0.0)
+  if pill_stage.untracked() == "recording" {
+    pill_stage.set("idle")
+  }
   if pill_visible.untracked() { place_pill() }
   invalidate_floating()
   sync_tray_menu()
@@ -160,6 +176,17 @@ fn handle_native_message(payload : String) -> Unit {
         hide_caption_window()
       }
     }
+    "http" => dispatch_http_event(o)
+    "sse" => dispatch_sse_event(o)
+    "sse_end" => dispatch_sse_end(o)
+    "ws_msg" => dispatch_ws_msg(o)
+    "ws_status" => dispatch_ws_status(o)
+    "playback" => {
+      play_playing.set(jbool(o, "playing", false))
+      play_pos_ms.set(jint(o, "pos_ms", play_pos_ms.untracked()))
+      let d = jint(o, "dur_ms", 0)
+      if d > 0 { play_dur_ms.set(d) }
+    }
     "audio_status" => {
       let active = jbool(o, "active", false)
       let backend = jstr(o, "backend", "Idle")
@@ -168,10 +195,46 @@ fn handle_native_message(payload : String) -> Unit {
       audio_error.set(err)
       if !active && err != "" {
         is_recording.set(false)
+        pill_stage.set("idle")
         rc_set_tray_recording(0)
         if pill_visible.untracked() { place_pill() }
       }
       invalidate_floating()
+    }
+    "audio_stopped" => {
+      let wav = jstr(o, "wav_path", "")
+      let dur = jint(o, "duration_ms", 0)
+      let bytes = jint(o, "bytes", 0)
+      let lid = active_local_id.v
+      active_local_id.v = ""
+      active_wav_path.v = ""
+      if wav != "" && bytes > 44 && lid != "" {
+        let item = RecordingItem::{
+          id: lid,
+          local_id: lid,
+          cloud_id: "",
+          title: "Meeting Recording (\{format_duration_ms(dur)})",
+          status: "local",
+          duration_ms: dur,
+          created_at: "",
+          created_label: "Just now",
+          audio_path: wav,
+          is_local: true,
+          upload_stage: "",
+          upload_progress: 0.0,
+          error: "",
+        }
+        let _ = save_local_recording(item)
+        upsert_recording(item)
+        select_recording_id(lid)
+        if account_ref.v.signed_in {
+          cloud_upload_local_recording(lid)
+        } else {
+          pill_stage.set("done")
+          pill_status_text.set("Saved Locally")
+          if pill_visible.untracked() { place_pill() }
+        }
+      }
     }
     "audio" => {
       audio_rms.set(jnum(o, "rms", 0.0))
@@ -224,6 +287,29 @@ fn load_platform_info() -> Unit {
   }
 }
 
+fn run_wav_play_smoke(dir : String) -> Int {
+  let wav = "\{dir}/smoke-440hz.wav"
+  let wrote = rc_write_test_wav_path(wav, 600)
+  let sz = rc_file_size_path(wav)
+  let res = if wrote { rc_play_open_path(wav) } else { "{\"ok\":false}" }
+  rc_play_stop()
+  let mut ok = false
+  let mut dur_ms = 0
+  let mut peaks_n = 0
+  match json_of(res) {
+    Some(json::Json::Object(o)) => {
+      ok = jbool(o, "ok", false)
+      dur_ms = jint(o, "dur_ms", 0)
+      peaks_n = jarr(o, "peaks").length()
+    }
+    _ => ()
+  }
+  let pass = wrote && sz > 50000L && ok && dur_ms >= 500 && peaks_n == 64
+  rc_println("{\"ok\":\{pass},\"wav_bytes\":\{sz},\"dur_ms\":\{dur_ms},\"peaks\":\{peaks_n}}")
+  let _ = rc_delete_file_path(wav)
+  if pass { 0 } else { 1 }
+}
+
 fn run_gpu_shots(out_dir : String, prefix : String) -> Unit {
   let save_png = fn(name : String, res : Option[Bytes]) -> Unit {
     let ok = match res {
@@ -235,53 +321,93 @@ fn run_gpu_shots(out_dir : String, prefix : String) -> Unit {
 
   lg::set_dark(Some(true))
   app_dark.set(true)
-  is_recording.set(false)
+  seed_demo_library()
+  active_tab.set(0)
+
   ui::take_picture(
-    "pill-idle",
-    pill_win_w,
+    "library-summary",
+    1040.0,
     fn(root) {
       ui::set_tree_theme(fn() { lg::ui_theme() })
-      let _ = root.height(view::Live::Is(Some(pill_win_h_idle))).ground(view::Live::Is(0x111317FFL))
-      build_pill_content(root)
+      let _ = root.height(view::Live::Is(Some(680.0)))
+      build_library(root)
     },
-    fn(b) {
-      save_png("pill-idle", b)
-      is_recording.set(true)
-      elapsed_secs.set(42)
-      audio_rms.set(0.38)
-      audio_packets.set(128)
+    fn(b1) {
+      save_png("library-summary", b1)
+      active_tab.set(1)
       ui::take_picture(
-        "pill-rec",
-        pill_win_w,
+        "library-transcript",
+        1040.0,
         fn(root) {
           ui::set_tree_theme(fn() { lg::ui_theme() })
-          let _ = root.height(view::Live::Is(Some(pill_win_h_rec))).ground(view::Live::Is(0x111317FFL))
-          build_pill_content(root)
+          let _ = root.height(view::Live::Is(Some(680.0)))
+          build_library(root)
         },
         fn(b2) {
-          save_png("pill-rec", b2)
-          caption_compact.set(false)
+          save_png("library-transcript", b2)
+          active_tab.set(2)
           ui::take_picture(
-            "caption",
-            caption_expanded_w,
+            "library-ask",
+            1040.0,
             fn(root) {
               ui::set_tree_theme(fn() { lg::ui_theme() })
-              let _ = root.height(view::Live::Is(Some(caption_expanded_h))).ground(view::Live::Is(0x111317FFL))
-              build_caption_content(root)
+              let _ = root.height(view::Live::Is(Some(680.0)))
+              build_library(root)
             },
             fn(b3) {
-              save_png("caption", b3)
+              save_png("library-ask", b3)
+              active_tab.set(3)
+              device_login_ref.v = DeviceLoginPrompt::{
+                active: true,
+                device_code: "demo",
+                user_code: "RCPI-4829",
+                verify_url: "https://recordmeet.ing/device",
+                interval_sec: 5,
+                status_text: "Confirm code in your browser to finish signing in.",
+              }
+              device_login_ver.set(device_login_ver.untracked() + 1)
               ui::take_picture(
-                "dashboard",
-                960.0,
+                "library-account",
+                1040.0,
                 fn(root) {
                   ui::set_tree_theme(fn() { lg::ui_theme() })
-                  let _ = root.height(view::Live::Is(Some(620.0)))
-                  build_dashboard(root)
+                  let _ = root.height(view::Live::Is(Some(680.0)))
+                  build_library(root)
                 },
                 fn(b4) {
-                  save_png("dashboard", b4)
-                  rc_quit()
+                  save_png("library-account", b4)
+                  is_recording.set(true)
+                  elapsed_secs.set(42)
+                  audio_rms.set(0.38)
+                  ui::take_picture(
+                    "pill-rec",
+                    pill_win_w,
+                    fn(root) {
+                      ui::set_tree_theme(fn() { lg::ui_theme() })
+                      let _ = root.height(view::Live::Is(Some(pill_win_h_rec))).ground(view::Live::Is(0x111317FFL))
+                      build_pill_content(root)
+                    },
+                    fn(b5) {
+                      save_png("pill-rec", b5)
+                      caption_ws_state.set("live")
+                      caption_compact.set(false)
+                      ui::take_picture(
+                        "caption",
+                        caption_expanded_w,
+                        fn(root) {
+                          ui::set_tree_theme(fn() { lg::ui_theme() })
+                          let _ = root.height(view::Live::Is(Some(caption_expanded_h))).ground(view::Live::Is(0x111317FFL))
+                          build_caption_content(root)
+                        },
+                        fn(b6) {
+                          save_png("caption", b6)
+                          rc_quit()
+                        },
+                        scale=2.0,
+                      )
+                    },
+                    scale=2.0,
+                  )
                 },
                 scale=2.0,
               )
@@ -307,10 +433,24 @@ pub fn main(_world : World) -> Int {
     let pkts = rc_audio_smoke(mode, 1200)
     return if pkts > 0 { 0 } else { 1 }
   }
+  if args.length() > 0 && args[0] == "--probe-cloud" {
+    let url = "\{cloud_origin()}/api/auth/get-session"
+    let out = rc_http_probe_url(url)
+    rc_println(out)
+    match json_of(out) {
+      Some(json::Json::Object(o)) => return if jbool(o, "ok", false) { 0 } else { 1 }
+      _ => return 1
+    }
+  }
+  if args.length() > 1 && args[0] == "--smoke-wav-play" {
+    return run_wav_play_smoke(args[1])
+  }
 
   let snap_gpu_dir = if args.length() > 2 && args[0] == "--snap-gpu" { args[1] } else { "" }
   let snap_gpu_prefix = if args.length() > 2 && args[0] == "--snap-gpu" { args[2] } else { "shot" }
   let snap_live_dir = if args.length() > 1 && args[0] == "--snap-live" { args[1] } else { "" }
+
+  seed_demo_library()
 
   let tray = rc_start()
   tray_ready.set(tray != 0)
@@ -326,7 +466,7 @@ pub fn main(_world : World) -> Int {
     } else if what == "caption" {
       caption_window_tree
     } else {
-      build_dashboard
+      build_library
     }
     fn(root) {
       ui::set_tree_theme(fn() { lg::ui_theme() })
@@ -350,7 +490,7 @@ pub fn main(_world : World) -> Int {
   if snap_gpu_dir != "" {
     hostapi::window_hold()
   }
-  hostapi::window_setup(120.0, 100.0, 960.0, 620.0, false)
+  hostapi::window_setup(100.0, 80.0, 1040.0, 680.0, false)
 
   let booted : signals::Ref[Bool] = signals::ref_new(false)
   let snap_step : signals::Ref[Int] = signals::ref_new(0)
@@ -366,16 +506,25 @@ pub fn main(_world : World) -> Int {
         elapsed_secs.set(42)
         audio_rms.set(0.38)
         audio_packets.set(128)
+        caption_ws_state.set("live")
+        active_tab.set(0)
+      } else {
+        auth_restore_session()
       }
       show_pill_window()
       show_caption_window()
     } else if snap_live_dir != "" {
       snap_step.v = snap_step.v + 1
       if snap_step.v == 12 {
-        let s0 = rc_snap_window_path(0, "\{snap_live_dir}/win-dashboard.png")
+        let s0 = rc_snap_window_path(0, "\{snap_live_dir}/win-library-summary.png")
         let s1 = if pill_wid.v > 0 { rc_snap_window_path(pill_wid.v, "\{snap_live_dir}/win-pill.png") } else { false }
         let s2 = if caption_wid.v > 0 { rc_snap_window_path(caption_wid.v, "\{snap_live_dir}/win-caption.png") } else { false }
-        rc_println("snap-live: main=\{s0} pill=\{s1} caption=\{s2}")
+        rc_println("snap-live-1: summary=\{s0} pill=\{s1} caption=\{s2}")
+        active_tab.set(2)
+        rc_invalidate(0)
+      } else if snap_step.v == 20 {
+        let s3 = rc_snap_window_path(0, "\{snap_live_dir}/win-library-ask.png")
+        rc_println("snap-live-2: ask=\{s3}")
         rc_quit()
       } else {
         invalidate_floating()
@@ -383,6 +532,6 @@ pub fn main(_world : World) -> Int {
     }
   })
 
-  ui::run("Recappi Mini (Pion/Invar POC)", build_dashboard, theme=fn() { lg::ui_theme() })
+  ui::run("Recappi Mini", build_library, theme=fn() { lg::ui_theme() })
   0
 }
