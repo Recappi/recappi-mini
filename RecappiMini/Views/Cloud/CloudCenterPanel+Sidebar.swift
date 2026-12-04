@@ -195,10 +195,35 @@ extension CloudCenterPanel {
 
     // MARK: - Section grouping
 
+    private static let sectionIDFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = .autoupdatingCurrent
+        formatter.locale = .autoupdatingCurrent
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    private static let sectionTitleFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = .autoupdatingCurrent
+        formatter.locale = .autoupdatingCurrent
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
     var recordingDateSections: [CloudRecordingDateSection] {
+        let calendar = Calendar.autoupdatingCurrent
+        let today = calendar.startOfDay(for: Date())
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
         var sections: [CloudRecordingDateSection] = []
         for recording in store.recordings {
-            let bucket = recordingDateBucket(for: recording.createdAt)
+            let bucket = recordingDateBucket(
+                for: recording.createdAt,
+                calendar: calendar,
+                today: today,
+                yesterday: yesterday
+            )
             if sections.last?.id == bucket.id {
                 sections[sections.count - 1].recordings.append(recording)
             } else {
@@ -214,34 +239,29 @@ extension CloudCenterPanel {
         return sections
     }
 
-    private func recordingDateBucket(for date: Date?) -> (id: String, title: String) {
+    private func recordingDateBucket(
+        for date: Date?,
+        calendar: Calendar,
+        today: Date,
+        yesterday: Date?
+    ) -> (id: String, title: String) {
         guard let date else {
             return ("unknown", "Unknown date")
         }
 
-        let calendar = Calendar.current
         let startOfDay = calendar.startOfDay(for: date)
-        let today = calendar.startOfDay(for: Date())
 
         if startOfDay == today {
             return ("today", "Today")
         }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: today), startOfDay == yesterday {
+        if let yesterday, startOfDay == yesterday {
             return ("yesterday", "Yesterday")
         }
 
-        let idFormatter = DateFormatter()
-        idFormatter.calendar = calendar
-        idFormatter.locale = .current
-        idFormatter.dateFormat = "yyyy-MM-dd"
-
-        let titleFormatter = DateFormatter()
-        titleFormatter.calendar = calendar
-        titleFormatter.locale = .current
-        titleFormatter.dateStyle = .medium
-        titleFormatter.timeStyle = .none
-
-        return (idFormatter.string(from: startOfDay), titleFormatter.string(from: startOfDay))
+        return (
+            Self.sectionIDFormatter.string(from: startOfDay),
+            Self.sectionTitleFormatter.string(from: startOfDay)
+        )
     }
 
     var loadMoreSentinel: some View {

@@ -92,12 +92,21 @@ extension BillingStatus {
         return "\(formattedMinutes(minutesUsed)) / \(formattedMinutes(minutesCap)) min"
     }
 
-    var periodEndText: String? {
-        guard let periodEnd else { return nil }
+    private static let periodEndFormatterLock = NSLock()
+    private nonisolated(unsafe) static let periodEndFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.calendar = .autoupdatingCurrent
+        formatter.locale = .autoupdatingCurrent
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
-        return formatter.string(from: periodEnd)
+        return formatter
+    }()
+
+    var periodEndText: String? {
+        guard let periodEnd else { return nil }
+        Self.periodEndFormatterLock.lock()
+        defer { Self.periodEndFormatterLock.unlock() }
+        return Self.periodEndFormatter.string(from: periodEnd)
     }
 
     private func formattedMinutes(_ value: Double) -> String {

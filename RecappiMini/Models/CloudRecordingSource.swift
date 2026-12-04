@@ -20,10 +20,7 @@ extension CloudRecording {
         }
 
         if let createdAt {
-            let formatter = DateFormatter()
-            formatter.dateStyle = .none
-            formatter.timeStyle = .short
-            return "Meeting at \(formatter.string(from: createdAt))"
+            return "Meeting at \(CloudRecordingDateFormatters.shortTime(createdAt))"
         }
 
         return "Untitled recording"
@@ -192,26 +189,17 @@ extension CloudRecording {
 
     var shortDateText: String {
         guard let date = createdAt else { return "Unknown date" }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        return CloudRecordingDateFormatters.mediumDateShortTime(date)
     }
 
     var listTimeText: String {
         guard let date = createdAt else { return "Unknown time" }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        return CloudRecordingDateFormatters.shortTime(date)
     }
 
     var createdDateText: String {
         guard let date = createdAt else { return "Created date unknown" }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .full
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        return CloudRecordingDateFormatters.fullDateShortTime(date)
     }
 
     private func clean(_ value: String?) -> String? {
@@ -313,5 +301,55 @@ private final class CloudRecordingAppIconCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         icons.removeAll()
+    }
+}
+
+
+private enum CloudRecordingDateFormatters {
+    private static let lock = NSLock()
+
+    private nonisolated(unsafe) static let shortTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = .autoupdatingCurrent
+        formatter.locale = .autoupdatingCurrent
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private nonisolated(unsafe) static let mediumDateShortTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = .autoupdatingCurrent
+        formatter.locale = .autoupdatingCurrent
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private nonisolated(unsafe) static let fullDateShortTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = .autoupdatingCurrent
+        formatter.locale = .autoupdatingCurrent
+        formatter.dateStyle = .full
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    static func shortTime(_ date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return shortTimeFormatter.string(from: date)
+    }
+
+    static func mediumDateShortTime(_ date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return mediumDateShortTimeFormatter.string(from: date)
+    }
+
+    static func fullDateShortTime(_ date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return fullDateShortTimeFormatter.string(from: date)
     }
 }

@@ -383,14 +383,25 @@ enum RecappiDateDecoder {
             return Date(timeIntervalSince1970: normalizeTimestamp(numeric))
         }
 
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: raw) {
+        Self.iso8601Lock.lock()
+        defer { Self.iso8601Lock.unlock() }
+        if let date = Self.iso8601FractionalFormatter.date(from: raw) {
             return date
         }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: raw)
+        return Self.iso8601StandardFormatter.date(from: raw)
     }
+
+    private static let iso8601Lock = NSLock()
+    private nonisolated(unsafe) static let iso8601FractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private nonisolated(unsafe) static let iso8601StandardFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
 
     private static func normalizeTimestamp(_ raw: Double) -> TimeInterval {
         raw > 10_000_000_000 ? raw / 1000 : raw

@@ -136,7 +136,10 @@ extension CloudCenterPanel {
                 // backend) so the progress panel appears + advances without a
                 // manual refresh. Cancelled automatically when the selection
                 // changes.
-                await store.pollSelectedRecordingJobDiscovery()
+                let delegate = appDelegate
+                await store.pollSelectedRecordingJobDiscovery(shouldPoll: { [weak delegate] in
+                    delegate?.isCloudWindowVisibleForPolling ?? true
+                })
             }
         } else {
             VStack(spacing: 10) {

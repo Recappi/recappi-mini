@@ -2293,8 +2293,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWi
         syncPanelVisibility()
     }
 
+    var isCloudWindowVisibleForPolling: Bool {
+        guard let window = managedWindows.cloudWindow else { return false }
+        return window.isVisible
+            && !window.isMiniaturized
+            && window.occlusionState.contains(.visible)
+            && !NSApp.isHidden
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         syncPanelVisibility()
+        if let window = notification.object as? NSWindow,
+           window === managedWindows.cloudWindow,
+           cloudStore.selectedRecordingID != nil {
+            Task { @MainActor in
+                await cloudStore.refreshSelectedRecordingJobsQuietly()
+            }
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {

@@ -393,11 +393,15 @@ extension CloudLibraryStore {
         }
     }
 
-    func createSyncedSessionDirectory(for recording: CloudRecording) throws -> URL {
+    private static let syncedSessionDirFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HHmmss"
+        return formatter
+    }()
+
+    func createSyncedSessionDirectory(for recording: CloudRecording) throws -> URL {
         let date = recording.createdAt ?? Date()
-        let baseName = formatter.string(from: date)
+        let baseName = Self.syncedSessionDirFormatter.string(from: date)
         var candidate = RecordingStore.baseDirectory.appendingPathComponent(baseName, isDirectory: true)
         var suffix = 2
         while FileManager.default.fileExists(atPath: candidate.path) {

@@ -14,6 +14,16 @@ final class AuthSessionStore: ObservableObject {
     private let developmentStore = DevelopmentAuthStore()
     private let uiTestMode = UITestModeConfiguration.shared
     private var uiTestBearerToken: String?
+    private var cachedBearerToken: String?
+    private var hasLoadedBearerTokenCache = false
+    private var lastVerifiedOrigin: String?
+    private var lastVerifiedAt: Date?
+    private var lastPersistedSession: UserSession?
+    private var lastPersistedOrigin: String?
+    private var lastPersistedProvider: OAuthProvider?
+    private var inFlightSessionVerification: (origin: String, task: Task<UserSession, Error>)?
+
+    nonisolated static let defaultSessionVerificationTTL: TimeInterval = 5 * 60
 
     private let cachedUserKey = "recappi.cachedUserSession"
     private let backendOriginKey = "recappi.backendOrigin"
@@ -21,17 +31,24 @@ final class AuthSessionStore: ObservableObject {
     private let lastProviderKey = "recappi.lastOAuthProvider"
 
     private init() {
-        let hasPersistedToken: Bool
+        let initialToken: String?
         if uiTestMode.isEnabled {
-            hasPersistedToken = false
+            initialToken = nil
         } else if Self.prefersDevelopmentFileStore {
-            hasPersistedToken = developmentStore.readBearerToken() != nil
+            initialToken = developmentStore.readBearerToken()
         } else {
-            hasPersistedToken = keychain.readBearerToken() != nil
+            initialToken = keychain.readBearerToken()
         }
+        cachedBearerToken = initialToken
+        hasLoadedBearerTokenCache = !uiTestMode.isEnabled
+        let hasPersistedToken = initialToken != nil
+        lastPersistedOrigin = defaults.string(forKey: backendOriginKey)
+        lastPersistedProvider = defaults.string(forKey: lastProviderKey).flatMap(OAuthProvider.init(rawValue:))
+
         if let data = defaults.data(forKey: cachedUserKey),
            let session = try? JSONDecoder().decode(UserSession.self, from: data),
            hasPersistedToken {
+            lastPersistedSession = session
             authStatus = .signedIn(session)
             authStatusDetail = nil
             authFlowPhase = nil
@@ -116,9 +133,9 @@ final class AuthSessionStore: ObservableObject {
                 origin: resolvedOrigin,
                 provider: provider
             )
-            authStatus = .signedIn(bootstrap.session)
-            authStatusDetail = nil
-            authFlowPhase = nil
+            lastVerifiedOrigin = resolvedOrigin
+            lastVerifiedAt = Date()
+            setAuthState(.signedIn(bootstrap.session), detail: nil, phase: nil)
             SentryReporter.setUserIdentity(bootstrap.session)
             DiagnosticsLog.event(
                 "auth",
@@ -171,9 +188,9 @@ final class AuthSessionStore: ObservableObject {
                 origin: resolvedOrigin,
                 provider: lastOAuthProvider
             )
-            authStatus = .signedIn(session)
-            authStatusDetail = nil
-            authFlowPhase = nil
+            lastVerifiedOrigin = resolvedOrigin
+            lastVerifiedAt = Date()
+            setAuthState(.signedIn(session), detail: nil, phase: nil)
             SentryReporter.setUserIdentity(session)
             DiagnosticsLog.event(
                 "auth",
@@ -206,90 +223,141 @@ final class AuthSessionStore: ObservableObject {
         return try await startOAuth(provider: provider, origin: origin)
     }
 
-    func ensureAuthorized(origin: String) async throws -> UserSession {
+    func ensureAuthorized(origin: String, forceRefresh: Bool = false) async throws -> UserSession {
         guard let bearerToken = readPersistedBearerToken() else {
-            authStatus = .signedOut
-            authStatusDetail = nil
-            authFlowPhase = nil
+            resetVerificationCache()
+            setAuthState(.signedOut, detail: nil, phase: nil)
             SentryReporter.clearUserIdentity()
             DiagnosticsLog.warning("auth", "ensure.no_token")
             throw RecappiSessionError.notSignedIn
         }
 
         let resolvedOrigin = Self.normalizeOrigin(origin)
-        DiagnosticsLog.event("auth", "ensure.start originHash=\(resolvedOrigin.hashValue)")
-        let client = RecappiAPIClient(origin: resolvedOrigin, bearerToken: bearerToken)
-
-        do {
-            let lookup = try await client.getSession()
-            guard let session = lookup.userSession else {
-                // Server responded but did not return a session. Treat this
-                // as `.expired` (token effectively no good) rather than
-                // `.failed` — same semantic as a real 401, no need to flip
-                // the chip to "Needs attention" while the user is just
-                // browsing recordings.
-                DiagnosticsLog.warning("auth", "ensure.nil_user_session originHash=\(resolvedOrigin.hashValue)")
-                discardPersistedCredentialStorage()
-                authStatus = .expired
-                authStatusDetail = NetworkErrorPresenter.userFacingMessage(for: RecappiAPIError.unauthorized)
-                SentryReporter.clearUserIdentity()
-                throw RecappiSessionError.invalidSession
-            }
-
-            persist(
-                bearerToken: lookup.bearerToken ?? bearerToken,
-                session: session,
-                origin: resolvedOrigin,
-                provider: lastOAuthProvider
-            )
-            authStatus = .signedIn(session)
-            authStatusDetail = nil
-            authFlowPhase = nil
-            SentryReporter.setUserIdentity(session)
-            DiagnosticsLog.event(
-                "auth",
-                "ensure.succeeded userHash=\(session.userId.hashValue) originHash=\(resolvedOrigin.hashValue)"
-            )
+        if let session = currentSession,
+           Self.shouldReuseVerifiedSession(
+               currentSession: session,
+               hasBearerToken: true,
+               verifiedOrigin: lastVerifiedOrigin,
+               requestedOrigin: resolvedOrigin,
+               verifiedAt: lastVerifiedAt,
+               now: Date(),
+               ttl: Self.defaultSessionVerificationTTL,
+               forceRefresh: forceRefresh
+           ) {
             return session
-        } catch let error as RecappiAPIError where error == .unauthorized {
-            authStatus = .expired
-            authStatusDetail = NetworkErrorPresenter.userFacingMessage(for: error)
-            authFlowPhase = nil
-            SentryReporter.clearUserIdentity()
-            DiagnosticsLog.warning(
-                "auth",
-                "ensure.unauthorized originHash=\(resolvedOrigin.hashValue) \(DiagnosticsLog.errorSummary(error))"
-            )
-            throw error
-        } catch {
-            // Transient network errors (timeout, 5xx, offline, DNS, etc.)
-            // should NOT poison `authStatus`. The user is still validly
-            // signed in — the request just failed. Flipping the status to
-            // `.failed` here causes the email chip to bounce to "Needs
-            // attention" on benign hiccups (e.g. selecting a recording
-            // while WiFi is flaky), confusing users into re-signing in.
-            //
-            // We still throw so the caller (CloudLibraryStore) can surface
-            // a cache-warning banner at its own layer, which is the right
-            // semantic for "transient request failure".
-            authStatusDetail = NetworkErrorPresenter.userFacingMessage(for: error)
-            authFlowPhase = nil
-            DiagnosticsLog.warning(
-                "auth",
-                "ensure.transient_error originHash=\(resolvedOrigin.hashValue) statusUnchanged=\(Self.statusLabel(authStatus)) \(DiagnosticsLog.errorSummary(error))"
-            )
-            throw error
         }
+
+        if !forceRefresh,
+           let inFlight = inFlightSessionVerification,
+           inFlight.origin == resolvedOrigin {
+            return try await inFlight.task.value
+        }
+
+        let task = Task<UserSession, Error> { @MainActor [self] in
+            DiagnosticsLog.event("auth", "ensure.start originHash=\(resolvedOrigin.hashValue)")
+            let client = RecappiAPIClient(origin: resolvedOrigin, bearerToken: bearerToken)
+
+            do {
+                let lookup = try await client.getSession()
+                guard let session = lookup.userSession else {
+                    DiagnosticsLog.warning("auth", "ensure.nil_user_session originHash=\(resolvedOrigin.hashValue)")
+                    discardPersistedCredentialStorage()
+                    setAuthState(
+                        .expired,
+                        detail: NetworkErrorPresenter.userFacingMessage(for: RecappiAPIError.unauthorized),
+                        phase: nil
+                    )
+                    SentryReporter.clearUserIdentity()
+                    throw RecappiSessionError.invalidSession
+                }
+
+                persist(
+                    bearerToken: lookup.bearerToken ?? bearerToken,
+                    session: session,
+                    origin: resolvedOrigin,
+                    provider: lastOAuthProvider
+                )
+                lastVerifiedOrigin = resolvedOrigin
+                lastVerifiedAt = Date()
+                setAuthState(.signedIn(session), detail: nil, phase: nil)
+                SentryReporter.setUserIdentity(session)
+                DiagnosticsLog.event(
+                    "auth",
+                    "ensure.succeeded userHash=\(session.userId.hashValue) originHash=\(resolvedOrigin.hashValue)"
+                )
+                return session
+            } catch let error as RecappiAPIError where error == .unauthorized {
+                resetVerificationCache()
+                setAuthState(
+                    .expired,
+                    detail: NetworkErrorPresenter.userFacingMessage(for: error),
+                    phase: nil
+                )
+                SentryReporter.clearUserIdentity()
+                DiagnosticsLog.warning(
+                    "auth",
+                    "ensure.unauthorized originHash=\(resolvedOrigin.hashValue) \(DiagnosticsLog.errorSummary(error))"
+                )
+                throw error
+            } catch {
+                let detail = NetworkErrorPresenter.userFacingMessage(for: error)
+                if authStatusDetail != detail {
+                    authStatusDetail = detail
+                }
+                if authFlowPhase != nil {
+                    authFlowPhase = nil
+                }
+                DiagnosticsLog.warning(
+                    "auth",
+                    "ensure.transient_error originHash=\(resolvedOrigin.hashValue) statusUnchanged=\(Self.statusLabel(authStatus)) \(DiagnosticsLog.errorSummary(error))"
+                )
+                throw error
+            }
+        }
+
+        inFlightSessionVerification = (origin: resolvedOrigin, task: task)
+        defer {
+            if inFlightSessionVerification?.origin == resolvedOrigin {
+                inFlightSessionVerification = nil
+            }
+        }
+        return try await task.value
+    }
+
+    nonisolated static func shouldReuseVerifiedSession(
+        currentSession: UserSession?,
+        hasBearerToken: Bool,
+        verifiedOrigin: String?,
+        requestedOrigin: String,
+        verifiedAt: Date?,
+        now: Date,
+        ttl: TimeInterval = defaultSessionVerificationTTL,
+        forceRefresh: Bool = false
+    ) -> Bool {
+        guard !forceRefresh,
+              currentSession != nil,
+              hasBearerToken,
+              let verifiedOrigin,
+              verifiedOrigin == normalizeOrigin(requestedOrigin),
+              let verifiedAt else {
+            return false
+        }
+        let elapsed = now.timeIntervalSince(verifiedAt)
+        return elapsed >= 0 && elapsed < ttl
     }
 
     func handleUnauthorized(origin: String) async throws -> UserSession {
         DiagnosticsLog.warning("auth", "handle_unauthorized originHash=\(Self.normalizeOrigin(origin).hashValue)")
-        authStatus = .expired
-        authStatusDetail = NetworkErrorPresenter.userFacingMessage(for: RecappiAPIError.unauthorized)
-        authFlowPhase = nil
+        resetVerificationCache()
+        setAuthState(
+            .expired,
+            detail: NetworkErrorPresenter.userFacingMessage(for: RecappiAPIError.unauthorized),
+            phase: nil
+        )
         _ = deletePersistedBearerToken()
         defaults.removeObject(forKey: cachedUserKey)
         defaults.removeObject(forKey: lastVerifiedKey)
+        lastPersistedSession = nil
         SentryReporter.clearUserIdentity()
 
         if uiTestMode.isEnabled {
@@ -329,22 +397,39 @@ final class AuthSessionStore: ObservableObject {
     func clearSession() {
         discardPersistedCredentialStorage()
         defaults.removeObject(forKey: backendOriginKey)
-        authStatus = .signedOut
-        authStatusDetail = nil
-        authFlowPhase = nil
+        lastPersistedOrigin = nil
+        setAuthState(.signedOut, detail: nil, phase: nil)
         SentryReporter.clearUserIdentity()
     }
 
     private func discardPersistedCredentialStorage() {
+        resetVerificationCache()
         _ = deletePersistedBearerToken()
         defaults.removeObject(forKey: cachedUserKey)
         defaults.removeObject(forKey: lastVerifiedKey)
+        lastPersistedSession = nil
+    }
+
+    private func resetVerificationCache() {
+        lastVerifiedOrigin = nil
+        lastVerifiedAt = nil
+        inFlightSessionVerification = nil
+    }
+
+    private func setAuthState(_ status: AuthStatus, detail: String?, phase: AuthFlowPhase?) {
+        if authStatus != status {
+            authStatus = status
+        }
+        if authStatusDetail != detail {
+            authStatusDetail = detail
+        }
+        if authFlowPhase != phase {
+            authFlowPhase = phase
+        }
     }
 
     private func beginAuthentication(_ phase: AuthFlowPhase) {
-        authStatus = .authenticating
-        authStatusDetail = nil
-        authFlowPhase = phase
+        setAuthState(.authenticating, detail: nil, phase: phase)
     }
 
     private func persist(
@@ -354,13 +439,19 @@ final class AuthSessionStore: ObservableObject {
         provider: OAuthProvider?
     ) {
         _ = savePersistedBearerToken(bearerToken)
-        defaults.set(origin, forKey: backendOriginKey)
-        defaults.set(Date().timeIntervalSince1970, forKey: lastVerifiedKey)
-        if let provider {
-            defaults.set(provider.rawValue, forKey: lastProviderKey)
+        if lastPersistedOrigin != origin {
+            defaults.set(origin, forKey: backendOriginKey)
+            lastPersistedOrigin = origin
         }
-        if let data = try? JSONEncoder().encode(session) {
+        defaults.set(Date().timeIntervalSince1970, forKey: lastVerifiedKey)
+        if let provider, lastPersistedProvider != provider {
+            defaults.set(provider.rawValue, forKey: lastProviderKey)
+            lastPersistedProvider = provider
+        }
+        if lastPersistedSession != session,
+           let data = try? JSONEncoder().encode(session) {
             defaults.set(data, forKey: cachedUserKey)
+            lastPersistedSession = session
         }
     }
 
@@ -383,10 +474,15 @@ final class AuthSessionStore: ObservableObject {
         if uiTestMode.isEnabled {
             return uiTestBearerToken
         }
-        if Self.prefersDevelopmentFileStore {
-            return developmentStore.readBearerToken()
+        if hasLoadedBearerTokenCache {
+            return cachedBearerToken
         }
-        return keychain.readBearerToken()
+        let token = Self.prefersDevelopmentFileStore
+            ? developmentStore.readBearerToken()
+            : keychain.readBearerToken()
+        cachedBearerToken = token
+        hasLoadedBearerTokenCache = true
+        return token
     }
 
     private func savePersistedBearerToken(_ value: String) -> Bool {
@@ -394,10 +490,17 @@ final class AuthSessionStore: ObservableObject {
             uiTestBearerToken = value
             return true
         }
-        if Self.prefersDevelopmentFileStore {
-            return developmentStore.saveBearerToken(value)
+        if hasLoadedBearerTokenCache, cachedBearerToken == value {
+            return true
         }
-        return keychain.saveBearerToken(value)
+        let saved = Self.prefersDevelopmentFileStore
+            ? developmentStore.saveBearerToken(value)
+            : keychain.saveBearerToken(value)
+        if saved {
+            cachedBearerToken = value
+            hasLoadedBearerTokenCache = true
+        }
+        return saved
     }
 
     private func deletePersistedBearerToken() -> Bool {
@@ -406,6 +509,8 @@ final class AuthSessionStore: ObservableObject {
             uiTestBearerToken = nil
             return hadValue
         }
+        cachedBearerToken = nil
+        hasLoadedBearerTokenCache = true
         if Self.prefersDevelopmentFileStore {
             return developmentStore.deleteBearerToken()
         }

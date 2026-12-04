@@ -172,17 +172,23 @@ extension CloudLibraryStore {
     /// and `pollSelectedActiveJobsUntilTerminal` takes over the 2s progress
     /// updates; this loop just keeps watching for new jobs. Runs while the
     /// recording stays selected (cancelled by the view's `.task(id:)`).
-    func pollSelectedRecordingJobDiscovery() async {
+    func pollSelectedRecordingJobDiscovery(
+        shouldPoll: @escaping @MainActor () -> Bool = { true },
+        sleep: @escaping (Duration) async -> Void = { duration in
+            try? await Task.sleep(for: duration)
+        }
+    ) async {
         guard let recordingID = selectedRecordingID else { return }
         while !Task.isCancelled {
-            await refreshSelectedRecordingJobsQuietly()
+            let isPollAllowed = shouldPoll()
+            if isPollAllowed {
+                await refreshSelectedRecordingJobsQuietly()
+            }
             guard selectedRecordingID == recordingID else { return }
             let hasActiveJob = (transcriptionJobsByRecordingID[recordingID] ?? [])
                 .contains { $0.status.isActive }
-            // Slow cadence while the per-job poll is already covering an active
-            // job; a touch quicker while idle so an externally-started job is
-            // picked up promptly. Single small request, scoped to one recording.
-            try? await Task.sleep(for: .seconds(hasActiveJob ? 10 : 5))
+            let delaySeconds = isPollAllowed ? (hasActiveJob ? 10 : 15) : 15
+            await sleep(.seconds(delaySeconds))
         }
     }
 

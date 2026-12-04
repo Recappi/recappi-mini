@@ -101,6 +101,7 @@ enum SentryReporter {
     }
 
     static func setUserIdentity(_ session: UserSession) {
+        guard state.markUserIdentityIfChanged(session.userId) else { return }
         let user = sentryUser(for: session)
         if state.isEnabledForCurrentProcess, SentrySDK.isEnabled {
             SentrySDK.setUser(user)
@@ -109,6 +110,7 @@ enum SentryReporter {
     }
 
     static func clearUserIdentity() {
+        guard state.clearUserIdentityIfChanged() else { return }
         if state.isEnabledForCurrentProcess, SentrySDK.isEnabled {
             SentrySDK.setUser(nil)
         }
@@ -546,6 +548,8 @@ private struct DiagnosticTelemetry {
         switch (fields["domain"], fields["code"]) {
         case (NSURLErrorDomain, String(NSURLErrorSecureConnectionFailed)),
              (NSURLErrorDomain, String(NSURLErrorNotConnectedToInternet)),
+             (NSURLErrorDomain, String(NSURLErrorCannotFindHost)),
+             (NSURLErrorDomain, String(NSURLErrorDNSLookupFailed)),
              (NSPOSIXErrorDomain, "54"),
              (NSPOSIXErrorDomain, "57"):
             return true
@@ -1156,8 +1160,40 @@ private final class ReporterState: @unchecked Sendable {
         }
     }
 
+    private var reportedUserIdentity = ReportedUserIdentityGate()
+
+    func markUserIdentityIfChanged(_ userId: String) -> Bool {
+        lock.withLock { reportedUserIdentity.setUser(userId) }
+    }
+
+    func clearUserIdentityIfChanged() -> Bool {
+        lock.withLock { reportedUserIdentity.clearUser() }
+    }
+
     func appHangRenderContextSnapshot() -> AppHangRenderContextSnapshot {
         lock.withLock { appHangRenderContext }
+    }
+}
+
+struct ReportedUserIdentityGate: Equatable {
+    private enum State: Equatable {
+        case unset
+        case cleared
+        case user(String)
+    }
+
+    private var state: State = .unset
+
+    mutating func setUser(_ userId: String) -> Bool {
+        guard state != .user(userId) else { return false }
+        state = .user(userId)
+        return true
+    }
+
+    mutating func clearUser() -> Bool {
+        guard case .user = state else { return false }
+        state = .cleared
+        return true
     }
 }
 

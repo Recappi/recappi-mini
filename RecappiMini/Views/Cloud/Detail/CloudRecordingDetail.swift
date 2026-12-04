@@ -213,7 +213,7 @@ struct CloudRecordingDetail: View {
             } else {
                 CloudDetailScrollableSections(
                     hasSummarySection: isSummaryNavigationAvailable,
-                    activeSegmentID: activeSegmentID(in: visibleTranscript?.displaySegmentRows ?? []),
+                    activeSegmentID: activeSegmentID(in: visibleTranscriptPresentation.rows),
                     isPlaybackActive: audioPlayer.isPlaying,
                     pendingScrollTarget: $pendingScrollTarget,
                     activeDetailSection: $activeDetailSection,
@@ -319,7 +319,7 @@ struct CloudRecordingDetail: View {
     }
 
     private var hasActualTranscriptContent: Bool {
-        visibleTranscript?.displaySegmentRows.isEmpty == false
+        !visibleTranscriptPresentation.rows.isEmpty
     }
 
     private var hasActualDetailContent: Bool {
@@ -652,42 +652,37 @@ struct CloudRecordingDetail: View {
             || selectedSearchSpeakerRawName != nil
     }
 
-    private var visibleSpeakerIdentities: [CloudSpeakerIdentity] {
-        speakerIdentities(for: visibleTranscript?.displaySegmentRows ?? [])
+    private var visibleTranscriptPresentation: CloudTranscriptDisplayPresentation {
+        guard let visibleTranscript else { return .empty }
+        return CloudTranscriptDisplayCache.shared.presentation(for: visibleTranscript)
     }
 
-    private func speakerIdentities(for rows: [CloudTranscriptSegmentDisplayRow]) -> [CloudSpeakerIdentity] {
-        var seen: Set<String> = []
-        var identities: [CloudSpeakerIdentity] = []
-        for speaker in rows.compactMap(\.speaker).map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !speaker.isEmpty {
-            guard !seen.contains(speaker) else { continue }
-            seen.insert(speaker)
-            if let identity = speakerIdentity(for: speaker, index: identities.count) {
-                identities.append(identity)
-            }
+    private var visibleSpeakerIdentities: [CloudSpeakerIdentity] {
+        visibleTranscriptPresentation.speakerOrder.enumerated().map { index, raw in
+            makeSpeakerIdentity(rawName: raw, offset: index)
         }
-        return identities
+    }
+
+    private func speakerIdentitiesByRawName(
+        for presentation: CloudTranscriptDisplayPresentation
+    ) -> [String: CloudSpeakerIdentity] {
+        var result: [String: CloudSpeakerIdentity] = [:]
+        result.reserveCapacity(presentation.speakerOrder.count)
+        for (index, raw) in presentation.speakerOrder.enumerated() {
+            result[raw] = makeSpeakerIdentity(rawName: raw, offset: index)
+        }
+        return result
     }
 
     private func speakerIdentity(for rawName: String?, index: Int? = nil) -> CloudSpeakerIdentity? {
         guard let raw = rawName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
-        let allNames = (visibleTranscript?.displaySegmentRows ?? [])
-            .compactMap(\.speaker)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        let offset: Int
-        if let index {
-            offset = index
-        } else {
-            let unique = allNames.reduce(into: [String]()) { result, name in
-                if !result.contains(name) {
-                    result.append(name)
-                }
-            }
-            offset = unique.firstIndex(of: raw) ?? 0
-        }
+        let offset = index ?? visibleTranscriptPresentation.speakerIndexByRawName[raw] ?? 0
+        return makeSpeakerIdentity(rawName: raw, offset: offset)
+    }
+
+    private func makeSpeakerIdentity(rawName raw: String, offset: Int) -> CloudSpeakerIdentity {
         let speakerID = CloudSpeakerModel.speakerID(forRawName: raw)
         let override = speakerOverrides[speakerID]
         return CloudSpeakerIdentity(
@@ -740,19 +735,24 @@ struct CloudRecordingDetail: View {
     }
 
     private var currentRecordingSearchResults: [CloudSearchResult] {
+        let presentation = visibleTranscriptPresentation
+        let speakersByRawName = speakerIdentitiesByRawName(for: presentation)
+        let recordingTitle = recording.presentationTitle
         var results: [CloudSearchResult] = []
+        results.reserveCapacity(presentation.rows.count)
 
-        for row in visibleTranscript?.displaySegmentRows ?? [] {
+        for row in presentation.rows {
+            let speaker = row.speaker.flatMap { speakersByRawName[$0.trimmingCharacters(in: .whitespacesAndNewlines)] }
             results.append(
                 CloudSearchResult(
                     id: "\(recording.id)-transcript-\(row.id)",
                     recordingID: recording.id,
-                    recordingTitle: recording.presentationTitle,
+                    recordingTitle: recordingTitle,
                     source: .transcript,
                     sectionBreadcrumb: "Transcript",
                     marker: row.marker,
                     text: row.text,
-                    speaker: speakerIdentity(for: row.speaker),
+                    speaker: speaker,
                     targetSegmentID: row.id,
                     isCurrentRecording: true
                 )
@@ -1679,7 +1679,7 @@ struct CloudRecordingDetail: View {
     }
 
     private func summarySourceRows(for identity: CloudSpeakerIdentity) -> [CloudTranscriptSegmentDisplayRow] {
-        let rows = visibleTranscript?.displaySegmentRows ?? []
+        let rows = visibleTranscriptPresentation.rows
         let matches = rows.filter { $0.speaker == identity.rawName }
         return matches.isEmpty ? Array(rows.prefix(3)) : matches
     }
@@ -2832,8 +2832,8 @@ struct CloudRecordingDetail: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.dtLabelTertiary)
                     .tracking(0.45)
-                if let visibleTranscript {
-                    Text("\(visibleTranscript.displaySegmentRows.count)")
+                if visibleTranscript != nil {
+                    Text("\(visibleTranscriptPresentation.rows.count)")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Color.dtLabelTertiary)
                         .padding(.horizontal, 6)
@@ -3118,7 +3118,7 @@ struct CloudRecordingDetail: View {
     /// to the nearest row by start/end time.
     private func jumpToCitation(_ citation: AskCitation) {
         activeDetailSection = .transcript
-        let rows = visibleTranscript?.displaySegmentRows ?? []
+        let rows = visibleTranscriptPresentation.rows
         guard !rows.isEmpty else {
             isShowingAskPopover = false
             return
@@ -3172,14 +3172,14 @@ struct CloudRecordingDetail: View {
         )
     }
 
-    private func computeSegmentRowsWithPerfLogging() -> [CloudTranscriptSegmentDisplayRow] {
+    private func computePresentationWithPerfLogging() -> CloudTranscriptDisplayPresentation {
         let segmentCount = visibleTranscript?.segments.count ?? 0
-        let rows = PerfLog.measure("displaySegmentRows", extra: "segments=\(segmentCount)") {
-            visibleTranscript?.displaySegmentRows ?? []
+        let presentation = PerfLog.measure("displaySegmentRows", extra: "segments=\(segmentCount)") {
+            visibleTranscriptPresentation
         }
-        PerfLog.event("transcriptCard.render", extra: "rows=\(rows.count)")
-        PerfLog.end("select.until.firstRender", extra: "rows=\(rows.count)")
-        return rows
+        PerfLog.event("transcriptCard.render", extra: "rows=\(presentation.rows.count)")
+        PerfLog.end("select.until.firstRender", extra: "rows=\(presentation.rows.count)")
+        return presentation
     }
 
     /// Live captions to show in place of a not-yet-ready transcript. `nil`
@@ -3193,19 +3193,24 @@ struct CloudRecordingDetail: View {
 
     @ViewBuilder
     private var transcriptCard: some View {
-        let segmentRows = computeSegmentRowsWithPerfLogging()
+        let presentation = computePresentationWithPerfLogging()
+        let segmentRows = presentation.rows
+        let speakersByRawName = speakerIdentitiesByRawName(for: presentation)
         let activeSegmentID = activeSegmentID(in: segmentRows)
         Group {
             if !segmentRows.isEmpty {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(segmentRows) { row in
+                        let rowSpeaker = row.speaker.flatMap {
+                            speakersByRawName[$0.trimmingCharacters(in: .whitespacesAndNewlines)]
+                        }
                         CloudTranscriptSegmentRow(
                             row: row,
                             isActive: row.id == activeSegmentID,
-                            speaker: speakerIdentity(for: row.speaker),
+                            speaker: rowSpeaker,
                             activeHighlightNamespace: transcriptRowHighlightNamespace,
                             onSpeakerSelect: {
-                                if let identity = speakerIdentity(for: row.speaker) {
+                                if let identity = rowSpeaker ?? speakerIdentity(for: row.speaker) {
                                     presentSpeakerRenamePopover(for: identity, anchorID: row.id)
                                 }
                             },
@@ -3469,7 +3474,7 @@ struct CloudRecordingDetail: View {
 
 }
 
-private struct CloudTranscriptSegmentDisplayRow: Identifiable {
+struct CloudTranscriptSegmentDisplayRow: Identifiable, Equatable {
     let id: String
     let marker: String
     let startMs: Int?
@@ -3961,19 +3966,79 @@ private extension TranscriptionJob {
     }()
 }
 
-private extension TranscriptResponse {
-    var displaySegmentRows: [CloudTranscriptSegmentDisplayRow] {
-        let decodedRows = segments.enumerated().compactMap { index, segment -> CloudTranscriptSegmentDisplayRow? in
-            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
+struct CloudTranscriptDisplayPresentation: Equatable {
+    let rows: [CloudTranscriptSegmentDisplayRow]
+    let speakerOrder: [String]
+    let speakerIndexByRawName: [String: Int]
 
-            return CloudTranscriptSegmentDisplayRow(
-                id: "segment-\(index)-\(segment.startMs ?? -1)-\(segment.endMs ?? -1)",
-                marker: Self.timeMarker(startMs: segment.startMs, endMs: segment.endMs) ?? "#\(index + 1)",
-                startMs: segment.startMs,
-                endMs: segment.endMs,
-                speaker: segment.speaker,
-                text: text
+    static let empty = CloudTranscriptDisplayPresentation(
+        rows: [],
+        speakerOrder: [],
+        speakerIndexByRawName: [:]
+    )
+
+    static func build(from transcript: TranscriptResponse) -> CloudTranscriptDisplayPresentation {
+        let rows = transcript.buildDisplaySegmentRows()
+        var speakerOrder: [String] = []
+        var speakerIndexByRawName: [String: Int] = [:]
+        for row in rows {
+            guard let raw = row.speaker?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  speakerIndexByRawName[raw] == nil else {
+                continue
+            }
+            speakerIndexByRawName[raw] = speakerOrder.count
+            speakerOrder.append(raw)
+        }
+        return CloudTranscriptDisplayPresentation(
+            rows: rows,
+            speakerOrder: speakerOrder,
+            speakerIndexByRawName: speakerIndexByRawName
+        )
+    }
+}
+
+@MainActor
+final class CloudTranscriptDisplayCache {
+    static let shared = CloudTranscriptDisplayCache()
+
+    private struct Entry {
+        let transcript: TranscriptResponse
+        let presentation: CloudTranscriptDisplayPresentation
+    }
+
+    private var entries: [Entry] = []
+    private let capacity = 8
+
+    func presentation(for transcript: TranscriptResponse) -> CloudTranscriptDisplayPresentation {
+        if let index = entries.firstIndex(where: { $0.transcript == transcript }) {
+            return entries[index].presentation
+        }
+        let built = CloudTranscriptDisplayPresentation.build(from: transcript)
+        entries.insert(Entry(transcript: transcript, presentation: built), at: 0)
+        if entries.count > capacity {
+            entries.removeLast(entries.count - capacity)
+        }
+        return built
+    }
+}
+
+extension TranscriptResponse {
+    func buildDisplaySegmentRows() -> [CloudTranscriptSegmentDisplayRow] {
+        var decodedRows: [CloudTranscriptSegmentDisplayRow] = []
+        decodedRows.reserveCapacity(segments.count)
+        for (index, segment) in segments.enumerated() {
+            let trimmedText = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedText.isEmpty else { continue }
+            decodedRows.append(
+                CloudTranscriptSegmentDisplayRow(
+                    id: "segment-\(index)-\(segment.startMs ?? -1)-\(segment.endMs ?? -1)",
+                    marker: Self.timeMarker(startMs: segment.startMs, endMs: segment.endMs) ?? "#\(index + 1)",
+                    startMs: segment.startMs,
+                    endMs: segment.endMs,
+                    speaker: segment.speaker,
+                    text: trimmedText
+                )
             )
         }
 
@@ -3998,7 +4063,7 @@ private extension TranscriptResponse {
             }
     }
 
-    private static func timeMarker(startMs: Int?, endMs: Int?) -> String? {
+    static func timeMarker(startMs: Int?, endMs: Int?) -> String? {
         switch (startMs, endMs) {
         case (.some(let start), .some(let end)):
             return "\(timecode(start))-\(timecode(end))"
@@ -4011,14 +4076,18 @@ private extension TranscriptResponse {
         }
     }
 
-    private static func timecode(_ milliseconds: Int) -> String {
+    static func timecode(_ milliseconds: Int) -> String {
         let totalSeconds = max(0, milliseconds / 1000)
         let hours = totalSeconds / 3600
         let minutes = (totalSeconds % 3600) / 60
         let seconds = totalSeconds % 60
         if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            return "\(hours):\(twoDigit(minutes)):\(twoDigit(seconds))"
         }
-        return String(format: "%d:%02d", minutes, seconds)
+        return "\(minutes):\(twoDigit(seconds))"
+    }
+
+    private static func twoDigit(_ value: Int) -> String {
+        value < 10 ? "0\(value)" : "\(value)"
     }
 }
