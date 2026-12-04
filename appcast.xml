@@ -3,15 +3,15 @@
     <channel>
         <title>Recappi Mini</title>
         <item>
-            <title>1.0.174</title>
-            <pubDate>Wed, 09 Sep 2026 08:15:16 +0000</pubDate>
-            <link>https://github.com/Recappi/recappi-mini/releases/tag/v1.0.174</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/Recappi/recappi-mini/releases/tag/v1.0.174</sparkle:fullReleaseNotesLink>
-            <sparkle:version>187</sparkle:version>
-            <sparkle:shortVersionString>1.0.174</sparkle:shortVersionString>
+            <title>1.0.175</title>
+            <pubDate>Fri, 04 Dec 2026 10:18:35 +0000</pubDate>
+            <link>https://github.com/Recappi/recappi-mini/releases/tag/v1.0.175</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/Recappi/recappi-mini/releases/tag/v1.0.175</sparkle:fullReleaseNotesLink>
+            <sparkle:version>188</sparkle:version>
+            <sparkle:shortVersionString>1.0.175</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <description><![CDATA[<pre>Automated release for v1.0.174.</pre>]]></description>
-            <enclosure url="https://github.com/Recappi/recappi-mini/releases/download/v1.0.174/RecappiMini-1.0.174.dmg" length="7593784" type="application/octet-stream" sparkle:edSignature="OzGhC7hk8DfM8YPgSfl2t+vbLkS6U0g0ErXu6eBsG6TQ/CwQ6sLRVmcf3wi+BozOQLO+Epy5AeHwslY6BbH6DQ=="/>
+            <description><![CDATA[<pre>Automated release for v1.0.175.</pre>]]></description>
+            <enclosure url="https://github.com/Recappi/recappi-mini/releases/download/v1.0.175/RecappiMini-1.0.175.dmg" length="7589691" type="application/octet-stream" sparkle:edSignature="BW+Lx0/XbJN+ND2FyA+PPU0f/n90PLwEfNfhANC8j/TA6d/7ytO/KcxkC8dTMgEeVjPyx9KXMvtmi1zblPchBQ=="/>
         </item>
     </channel>
 </rss>
